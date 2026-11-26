@@ -10,7 +10,10 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "vue": "^3"
+    "@primeuix/themes": "^2",
+    "primevue": "^4",
+    "vue": "^3",
+    "vue-router": "^4"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6",

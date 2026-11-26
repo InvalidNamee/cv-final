@@ -1,0 +1,202 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref } from 'vue'
+import Button from 'primevue/button'
+import FileUpload, { type FileUploadSelectEvent } from 'primevue/fileupload'
+import Message from 'primevue/message'
+import { SAMPLES, type Sample } from './samples'
+
+export interface MediaSelection {
+  blob: Blob
+  label: string
+}
+
+defineProps<{ playerTarget?: string }>()
+const emit = defineEmits<{ select: [selection: MediaSelection | null] }>()
+
+const IMAGE_TYPES = ['image/jpeg', 'image/png']
+
+const error = ref('')
+const video = ref<{ url: string; name: string } | null>(null)
+const player = ref<HTMLVideoElement>()
+const frameReady = ref(false)
+const frameHint = ref('')
+const currentTime = ref(0)
+const currentName = ref('')
+const uploader = ref<{ clear: () => void }>()
+let revision = 0
+
+function closeVideo() {
+  if (video.value) URL.revokeObjectURL(video.value.url)
+  video.value = null
+  frameReady.value = false
+  currentTime.value = 0
+}
+
+function beginSelection() {
+  closeVideo()
+  error.value = ''
+  currentName.value = ''
+  emit('select', null)
+  return ++revision
+}
+
+async function open(blob: Blob, name: string, current: number) {
+  if (current !== revision) return
+  if (IMAGE_TYPES.includes(blob.type)) {
+    try {
+      const bitmap = await createImageBitmap(blob)
+      bitmap.close()
+      if (current !== revision) return
+      currentName.value = name
+      emit('select', { blob, label: name })
+    } catch {
+      if (current === revision) error.value = `无法读取图像「${name}」，请选择有效的 JPEG 或 PNG 文件`
+    }
+  } else if (blob.type === 'video/mp4') {
+    video.value = { url: URL.createObjectURL(blob), name }
+    currentName.value = name
+    frameHint.value = '视频加载中'
+  } else {
+    error.value = `不支持「${name}」，请选择 JPEG、PNG 图像或 MP4 视频`
+  }
+}
+
+function openFile(event: FileUploadSelectEvent) {
+  const file = event.files[0] as (File & { objectURL?: string }) | undefined
+  if (!file) return
+  if (file.objectURL) URL.revokeObjectURL(file.objectURL)
+  uploader.value?.clear()
+  void open(file, file.name, beginSelection())
+}
+
+async function openSample(sample: Sample) {
+  const current = beginSelection()
+  try {
+    const response = await fetch(sample.url)
+    if (!response.ok) throw new Error()
+    await open(await response.blob(), sample.name, current)
+  } catch {
+    if (current === revision) error.value = `无法加载${sample.name}`
+  }
+}
+
+// 只有暂停、定位完成且当前画面已解码时才允许取帧
+function updateFrameReady() {
+  const element = player.value
+  if (!element) return
+  const loaded = element.readyState >= 2 && !element.seeking
+  frameReady.value = loaded && element.paused
+  frameHint.value = !loaded ? '画面加载中' : element.paused ? '可选取当前画面' : '暂停后可选取画面'
+  currentTime.value = element.currentTime
+}
+
+function videoFailed(event: Event) {
+  if (event.target !== player.value || !video.value) return
+  revision++
+  currentName.value = ''
+  error.value = `浏览器无法播放视频「${video.value?.name}」，请选择 H.264 编码的 MP4 文件`
+  closeVideo()
+}
+
+async function captureFrame() {
+  const element = player.value
+  if (!element || !video.value || !frameReady.value) return
+  const current = ++revision
+  const { name } = video.value
+  const time = element.currentTime
+  const canvas = document.createElement('canvas')
+  canvas.width = element.videoWidth
+  canvas.height = element.videoHeight
+  error.value = ''
+  try {
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error()
+    context.drawImage(element, 0, 0)
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+    if (current !== revision) return
+    if (!blob) throw new Error()
+    emit('select', { blob, label: `${name} · ${time.toFixed(2)} s` })
+  } catch {
+    if (current === revision) error.value = '无法截取当前画面，请重试'
+  }
+}
+
+defineExpose({ openSample, hasVideo: computed(() => !!video.value) })
+
+onBeforeUnmount(() => {
+  revision++
+  closeVideo()
+})
+</script>
+
+<template>
+  <div class="media">
+    <FileUpload ref="uploader" mode="basic" choose-label="打开文件" :auto="false" custom-upload
+      :pt="{ input: { accept: 'image/jpeg,image/png,video/mp4' } }" @select="openFile">
+      <template #filelabel>
+        <span class="file-state" :class="{ placeholder: !currentName }">{{ currentName || '未选择文件' }}</span>
+      </template>
+    </FileUpload>
+    <div class="sample-row">
+      <span class="muted small">内置样例</span>
+      <div class="samples">
+        <Button v-for="sample in SAMPLES" :key="sample.url" :label="sample.name"
+          severity="secondary" outlined size="small" @click="openSample(sample)" />
+      </div>
+    </div>
+    <Message v-if="error" severity="error" size="small" role="alert">{{ error }}</Message>
+    <Teleport :to="playerTarget" :disabled="!playerTarget" defer>
+      <div v-if="video" class="video panel">
+        <video
+          :key="video.url"
+          ref="player"
+          :src="video.url"
+          controls
+          muted
+          preload="auto"
+          @loadeddata="updateFrameReady"
+          @play="updateFrameReady"
+          @pause="updateFrameReady"
+          @seeking="updateFrameReady"
+          @seeked="updateFrameReady"
+          @waiting="updateFrameReady"
+          @canplay="updateFrameReady"
+          @timeupdate="updateFrameReady"
+          @error="videoFailed"
+        />
+        <div class="frame-tools">
+          <p class="muted small">{{ video.name }}</p>
+          <p class="time numeric" aria-live="polite">{{ currentTime.toFixed(2) }} s</p>
+          <p class="hint small" :class="{ ready: frameReady }">{{ frameHint }}</p>
+          <Button label="选取当前画面" :disabled="!frameReady" @click="captureFrame" />
+        </div>
+      </div>
+    </Teleport>
+  </div>
+</template>
+
+<style scoped>
+.media { display: grid; gap: var(--space-3); }
+.file-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.file-state.placeholder { color: var(--color-muted); font-weight: 400; }
+.media :deep(.p-fileupload-basic) { flex-wrap: nowrap; min-width: 0; }
+.sample-row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.samples { display: flex; gap: var(--space-2); }
+
+.video { display: flex; gap: var(--space-4); padding: var(--space-3); align-items: stretch; }
+video {
+  display: block;
+  width: auto;
+  max-width: min(100%, 420px);
+  height: min(24dvh, 220px);
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  background: var(--color-text);
+}
+.frame-tools { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: var(--space-2); min-width: 0; }
+.time { font-size: 1.5rem; font-weight: 600; line-height: 1.2; }
+.hint { color: var(--color-muted); }
+.hint.ready { color: var(--color-primary-hover); font-weight: 600; }
+@media (max-width: 640px) { .video { flex-direction: column; } video { max-width: 100%; height: auto; width: 100%; } }
+</style>
