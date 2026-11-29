@@ -60,9 +60,16 @@ a.p-button { text-decoration: none; }
 .small { font-size: var(--text-small); }
 .numeric { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
+:root[data-reduced-motion] *, :root[data-reduced-motion] *::before, :root[data-reduced-motion] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation: none !important;
     transition: none !important;
+    scroll-behavior: auto !important;
   }
 }
