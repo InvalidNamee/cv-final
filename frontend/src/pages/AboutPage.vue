@@ -101,16 +101,16 @@ onUnmounted(() => {
     <article ref="documentBody" class="document">
       <section id="overview">
         <h2>项目概览</h2>
-        <p>《计算机视觉》课程实验项目。可以导入图像或短视频，对原图或选定帧运行经典算法，并对照处理结果。</p>
+        <p>《计算机视觉》课程实验项目。当前可通过 Canny Demo 对照原图与边缘图，逐步查看边缘检测原理。</p>
       </section>
       <section id="workflow">
         <h2>运行原理</h2>
         <ol class="workflow">
-          <li>浏览器选择素材与参数</li>
-          <li>本地服务调用 OpenCV 处理</li>
-          <li>浏览器显示结果</li>
+          <li>选择图像或暂停的视频帧</li>
+          <li>转换为灰度并平滑，减少细碎噪声</li>
+          <li>在浏览器内运行 Canny，查看边缘与各步骤说明</li>
         </ol>
-        <p class="muted">前端：Vue 3 + TypeScript。后端：Python + FastAPI。经典实验在本机 CPU 上运行。</p>
+        <p class="muted">Canny Demo 由浏览器使用 OpenCV.js 在本机 CPU 上计算。</p>
       </section>
       <section id="experiments">
         <h2>现有实验</h2>

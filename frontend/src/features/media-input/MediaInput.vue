@@ -8,15 +8,20 @@ import { SAMPLES, type Sample } from './samples'
 export interface MediaSelection {
   blob: Blob
   label: string
+  metadata?: Readonly<Record<string, unknown>>
 }
 
-defineProps<{ playerTarget?: string }>()
+const props = defineProps<{ playerTarget?: string; preferredSampleIds?: readonly string[] }>()
+const samples = computed(() => {
+  const preferred = new Set(props.preferredSampleIds)
+  return [...SAMPLES.filter(sample => preferred.has(sample.id)), ...SAMPLES.filter(sample => !preferred.has(sample.id))]
+})
 const emit = defineEmits<{ select: [selection: MediaSelection | null] }>()
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png']
 
 const error = ref('')
-const video = ref<{ url: string; name: string } | null>(null)
+const video = ref<{ url: string; name: string; asset?: string } | null>(null)
 const player = ref<HTMLVideoElement>()
 const frameReady = ref(false)
 const frameHint = ref('')
@@ -40,20 +45,21 @@ function beginSelection() {
   return ++revision
 }
 
-async function open(blob: Blob, name: string, current: number) {
+async function open(blob: Blob, name: string, current: number, asset?: string) {
   if (current !== revision) return
   if (IMAGE_TYPES.includes(blob.type)) {
     try {
       const bitmap = await createImageBitmap(blob)
+      const { width, height } = bitmap
       bitmap.close()
       if (current !== revision) return
       currentName.value = name
-      emit('select', { blob, label: name })
+      emit('select', { blob, label: name, metadata: { ...(asset ? { source: 'asset', asset } : { source: 'local-file' }), width, height } })
     } catch {
       if (current === revision) error.value = `无法读取图像「${name}」，请选择有效的 JPEG 或 PNG 文件`
     }
   } else if (blob.type === 'video/mp4') {
-    video.value = { url: URL.createObjectURL(blob), name }
+    video.value = { url: URL.createObjectURL(blob), name, asset }
     currentName.value = name
     frameHint.value = '视频加载中'
   } else {
@@ -74,7 +80,7 @@ async function openSample(sample: Sample) {
   try {
     const response = await fetch(sample.url)
     if (!response.ok) throw new Error()
-    await open(await response.blob(), sample.name, current)
+    await open(await response.blob(), sample.name, current, sample.id)
   } catch {
     if (current === revision) error.value = `无法加载${sample.name}`
   }
@@ -102,7 +108,7 @@ async function captureFrame() {
   const element = player.value
   if (!element || !video.value || !frameReady.value) return
   const current = ++revision
-  const { name } = video.value
+  const { name, asset } = video.value
   const time = element.currentTime
   const canvas = document.createElement('canvas')
   canvas.width = element.videoWidth
@@ -115,7 +121,7 @@ async function captureFrame() {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
     if (current !== revision) return
     if (!blob) throw new Error()
-    emit('select', { blob, label: `${name} · ${time.toFixed(2)} s` })
+    emit('select', { blob, label: `${name} · ${time.toFixed(2)} s`, metadata: { source: 'video-frame', time, asset, width: canvas.width, height: canvas.height } })
   } catch {
     if (current === revision) error.value = '无法截取当前画面，请重试'
   }
@@ -140,7 +146,7 @@ onBeforeUnmount(() => {
     <div class="sample-row">
       <span class="muted small">内置样例</span>
       <div class="samples">
-        <Button v-for="sample in SAMPLES" :key="sample.url" :label="sample.name"
+        <Button v-for="sample in samples" :key="sample.url" :label="sample.name"
           severity="secondary" outlined size="small" @click="openSample(sample)" />
       </div>
     </div>

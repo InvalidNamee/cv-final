@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory, type RouterHistory, type RouteRecordRaw } from 'vue-router'
-import { ALGORITHMS } from '../features/classic-processing/algorithms'
+import { canny } from '../algorithms/edge-detection/canny'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -18,8 +18,8 @@ export const routes: RouteRecordRaw[] = [
     meta: {
       title: '经典实验',
       experiment: {
-        summary: '对图像或视频帧运行 OpenCV 经典算法，对照原图与结果。',
-        methods: Object.values(ALGORITHMS).map(({ name, call, purpose }) => ({ name, call, purpose })),
+        summary: '在浏览器内运行 Canny，逐步查看边缘检测原理。',
+        methods: [{ name: canny.name, call: 'cv.Canny', purpose: '从图像或选定的视频帧提取边缘' }],
       },
     },
   },

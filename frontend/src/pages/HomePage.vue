@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import Button from 'primevue/button'
 import { experimentRoutes } from '../app/router'
-import CvPipeline from '../shared/CvPipeline.vue'
 
 const steps = [
   { title: '选择素材', detail: '本地图像、MP4 短视频或内置样例；视频可暂停后选取画面。' },
-  { title: '设置方法与参数', detail: '选择算法并调整参数。' },
-  { title: '对照结果', detail: '原图与结果并排显示，附实际参数和执行后端。' },
+  { title: '调整 Canny 阈值', detail: '设置低、高阈值，在浏览器内运行。' },
+  { title: '对照结果', detail: '并排查看原图和边缘图，点选步骤了解原理。' },
 ]
 </script>
 
@@ -15,14 +14,13 @@ const steps = [
     <section class="hero">
       <div class="intro">
         <h1 class="display-title">计算机视觉实验平台</h1>
-        <p class="lead muted">导入图像或短视频，运行计算机视觉算法，对照原图与处理结果。</p>
+        <p class="lead muted">导入图像或短视频，在浏览器内运行 Canny 并查看边缘检测流程。</p>
         <div class="actions">
           <Button v-if="experimentRoutes[0]" as="RouterLink" :to="experimentRoutes[0].path"
             :label="`进入${String(experimentRoutes[0].meta?.title)}`" />
           <Button as="RouterLink" to="/about" label="关于项目" severity="secondary" outlined />
         </div>
       </div>
-      <div class="illustration panel"><CvPipeline /></div>
     </section>
 
     <section class="steps" aria-labelledby="steps-title">
@@ -61,11 +59,9 @@ const steps = [
 
 <style scoped>
 .home { display: grid; gap: var(--space-6); }
-.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: center; gap: var(--space-6); }
 .intro { display: grid; gap: var(--space-4); }
 .lead { font-size: 1.0625rem; max-width: 36rem; }
 .actions { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-2); }
-.illustration { padding: var(--space-5); box-shadow: var(--shadow-md); }
 
 .steps, .experiments { display: grid; gap: var(--space-4); }
 .steps ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
@@ -81,7 +77,7 @@ const steps = [
 .experiment header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); }
 .experiment header p { margin-top: var(--space-1); }
 .experiment header .p-button { flex: none; }
-.methods { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.methods { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
 .methods li {
   display: grid; gap: var(--space-1); padding: var(--space-3);
   border-radius: var(--radius-sm); background: var(--color-stage);
@@ -90,7 +86,6 @@ const steps = [
 .methods code { color: var(--color-muted); font-size: var(--text-small); overflow-wrap: anywhere; }
 
 @media (max-width: 900px) {
-  .hero, .steps ol { grid-template-columns: 1fr; }
-  .methods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .steps ol { grid-template-columns: 1fr; }
 }
 </style>
