@@ -7,6 +7,7 @@ import type { ArtifactCodec, SavedRun } from '../core/execution/runJournal'
 import type { RuntimeRegistry } from '../core/pipeline/registry'
 import type { DataRef } from '../core/schema/data'
 import PipelineDataView from './PipelineDataView.vue'
+import { provideArtifactSelection } from './artifactSelection'
 
 const props = defineProps<{
   run: SavedRun
@@ -19,6 +20,7 @@ const props = defineProps<{
 
 const statusLabels = { succeeded: '成功', failed: '失败', cancelled: '已取消', interrupted: '已中断', running: '运行中', partial: '部分完成' }
 const store = createDataStore()
+provideArtifactSelection()
 const step = computed(() => props.run.steps[props.stepIndex ?? -1])
 const nodes = computed(() => step.value?.views ?? [...props.run.inputs, ...props.run.outputs])
 const refs = shallowRef<Readonly<Record<string, DataRef>>>({})
@@ -89,7 +91,8 @@ watch(() => [props.run, step.value] as const, ([run, selected], _, onCleanup) =>
     <p v-if="failed" class="small" role="status">部分产物不可用</p>
     <div class="historical-images" :class="{ overview }">
       <PipelineDataView v-for="node in nodes" :key="node.id" :node="node" :registry="registry"
-        :store="store" :refs="refs" :empty="loading ? '正在读取' : '产物不可用'" />
+        :store="store" :refs="refs" show-provenance :parameter-values="{ ...run.parameters, ...run.operationParameters[step?.operationId ?? ''] }"
+        :empty="loading ? '正在读取' : '产物不可用'" />
     </div>
   </article>
 </template>

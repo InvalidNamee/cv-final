@@ -14,6 +14,7 @@ const props = defineProps<{
   showProvenance?: boolean
   empty?: string
   compact?: boolean
+  parameterValues?: Readonly<Record<string, unknown>>
 }>()
 const selected = ref<string>()
 watch(() => props.node, () => { selected.value = undefined })
@@ -36,7 +37,8 @@ const bindings = computed(() => config.value?.bindings
       </select>
     </label>
     <component :is="renderer.component" :label="config.label ?? node.label" :config="config"
-      :bindings="bindings" :store="store" :empty="empty" :provenance="provenance ?? (showProvenance && config.source === 'actual' ? '实际产物' : undefined)" />
+      :bindings="bindings" :store="store" :empty="empty" :compact="compact" :ready="!!refs[node.id]" :parameters="parameterValues"
+      :provenance="provenance ?? (showProvenance ? { actual: '实际产物', 'teaching-preview': '基于本次产物的讲解', illustration: '原理示意' }[config.source] : undefined)" />
   </div>
   <p v-else class="small muted">{{ empty ?? (refs[node.id] ? '数据已就绪' : '运行后查看') }}</p>
 </template>

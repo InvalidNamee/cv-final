@@ -20,8 +20,11 @@ export async function decodeExperimentArtifact(artifact: StoredArtifact): Promis
   if (artifact.kind !== 'opencv-mat') throw new Error('无法恢复该节点的数据')
   const { rows, cols, type, bytes } = artifact
   const { cv } = await loadOpenCv()
-  const pixelSize = schema.dtype === 'float32' && type === cv.CV_32F ? 4
+  const pixelSize = schema.dtype === 'float64' && type === cv.CV_64F ? 8
+    : schema.dtype === 'int32' && type === cv.CV_32S ? 4
+    : schema.dtype === 'float32' && type === cv.CV_32F ? 4
     : schema.dtype === 'int16' && type === cv.CV_16S ? 2
+    : schema.dtype === 'uint8' && schema.layout === 'RGB' && type === cv.CV_8UC3 ? 3
     : schema.dtype === 'uint8' && type === cv.CV_8U ? 1 : 0
   if (!pixelSize || !Number.isSafeInteger(rows) || !Number.isSafeInteger(cols)
       || rows < 1 || cols < 1 || !(bytes instanceof Uint8Array) || bytes.length !== rows * cols * pixelSize) {

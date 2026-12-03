@@ -52,7 +52,9 @@ test.each([[50, 150], [10, 30]])('真实中间产物和旧 Canny 边缘逐像素
     expect(run.error).toBeUndefined()
     expect(run.status).toBe('succeeded')
     expect(read('gradient-x').type()).toBe(cv.CV_16S)
+    expect(read('gradient-x').data16S.some(value => value < 0)).toBe(true)
     expect(read('angle').type()).toBe(cv.CV_32F)
+    expect(read('component-labels').type()).toBe(cv.CV_32S)
     expect(cv.countNonZero(read('thinned'))).toBeGreaterThan(0)
     expect(new Set(read('classes').data)).toContain(255)
     cv.Canny(read('smooth'), reference, low, high, 3, true)
@@ -67,18 +69,30 @@ test('阈值等值保留正确级别，滞后连接保留对角相连的弱边�
   async function invoke(id: string, port: string, output: string, schema: typeof squaredGradient | typeof classifiedEdges, value: Mat) {
     const ref = { id: 'input', storage: 'memory' as const, locator: 'input' }
     const implementation = openCvExecutor.implementations.find(entry => entry.spec.implementationId === id)!
+    const outputs = pipelineRegistry.resolve('canny', openCvExecutor.id).sequence.find(op => op.definition.id === id)!.outputs
     const result = await implementation.invoke({
-      inputs: { [port]: ref }, outputs: new Map(), parameters: { low: 10, high: 20 },
+      inputs: { [port]: ref }, outputs, parameters: { low: 10, high: 20 },
       read: () => ({ schema, value }), signal: new AbortController().signal,
     })
-    try { return Array.from((result[output].value as Mat).data) } finally { result[output].dispose?.() }
+    try {
+      return {
+        pixels: Array.from((result[output].value as Mat).data),
+        labels: result.labels ? Array.from((result.labels.value as Mat).data32S) : [],
+      }
+    } finally {
+      Object.values(result).forEach(value => value.dispose?.())
+    }
   }
   const scores = cv.matFromArray(1, 5, cv.CV_32F, [0, 100, 101, 400, 401])
   const classes = cv.matFromArray(4, 4, cv.CV_8UC1, [255, 0, 0, 127, 0, 127, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0])
   try {
-    expect(await invoke('edge-threshold', 'thinned', 'classes', squaredGradient, scores)).toEqual([0, 0, 127, 127, 255])
-    expect(await invoke('edge-hysteresis', 'classes', 'edges', classifiedEdges, classes))
-      .toEqual([255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0])
+    expect((await invoke('edge-threshold', 'thinned', 'classes', squaredGradient, scores)).pixels).toEqual([0, 0, 127, 127, 255])
+    const { pixels, labels } = await invoke('edge-hysteresis', 'classes', 'edges', classifiedEdges, classes)
+    expect(pixels).toEqual([255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0])
+    expect(labels[0]).toBe(labels[5])
+    expect(labels[0]).toBe(labels[10])
+    expect(labels[3]).toBeGreaterThan(0)
+    expect(labels[3]).not.toBe(labels[0])
   } finally { scores.delete(); classes.delete() }
 })
 

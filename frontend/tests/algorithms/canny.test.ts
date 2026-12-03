@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { canny, edgeDetectionCategory } from '../../src/algorithms/edge-detection/canny'
+import { canny } from '../../src/algorithms/edge-detection/canny'
 import { openCvOperations, edgeThresholds } from '../../src/operations/opencv/definitions'
 import { createParameterStore } from '../../src/core/pipeline/parameters'
 import { testCannyRegistry, imageSample } from '../fixtures/canny'
@@ -21,8 +21,8 @@ test('执行图引用有效端口，全部可执行步骤连接真实产物', ()
   const sample = imageSample()
   expect(canny.sampleBindings[sample.resources[0].role!]).toBe(graph.inputNodeIds[0])
   expect(sample.resources[0].dataRef).toEqual({ id: 'image', storage: 'object-url', locator: 'blob:image' })
-  expect(edgeDetectionCategory.algorithmIds).toEqual([canny.id])
-  expect(openCvOperations.flatMap(operation => operation.implementations.map(spec => spec.executorId))).toEqual(Array(7).fill('opencv-wasm'))
+  expect([...operations.values()].flatMap(operation => operation.implementations.map(spec => spec.executorId)))
+    .toEqual(Array(7).fill('opencv-wasm'))
   expect(graph.dataNodes.find(node => node.id === 'angle')?.renderers[0]).toMatchObject({ source: 'actual', unit: '°' })
   expect(graph.stages.flatMap(stage => stage.steps.map(step => step.id))).toEqual(
     ['grayscale', 'gaussian', 'sobel', 'polar', 'suppress', 'threshold', 'hysteresis'],

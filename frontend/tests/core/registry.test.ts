@@ -8,7 +8,7 @@ import { imageSample } from '../fixtures/canny'
 const withRole = imageSample()
 
 test('按版本查询注册项，并通过素材角色和兼容性索引找到流程', () => {
-  const second = { ...canny, version: '3.0.0' }
+  const second = { ...canny, version: '4.0.0' }
   const registry = createPipelineRegistry({ ...adapters, algorithms: [canny, second], categories: adapters.categories })
   expect(registry.algorithm('canny')).toBe(second)
   expect(registry.algorithm('canny', canny.version)).toBe(canny)

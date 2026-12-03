@@ -21,6 +21,8 @@ import { checkSample, type ResolvedPipeline } from '../core/pipeline/resolve'
 import type { ExecutionRun } from '../core/schema/execution'
 import type { SampleResource } from '../core/schema/sample'
 import PipelineDataView from './PipelineDataView.vue'
+import { provideArtifactSelection } from './artifactSelection'
+import { matrix, valueAt } from './artifactValues'
 import PipelineGraph from './PipelineGraph.vue'
 import OperationInspector from './OperationInspector.vue'
 import HistoricalRunView from './HistoricalRunView.vue'
@@ -102,6 +104,12 @@ try {
 }
 
 const algorithm = plan?.algorithm
+const artifactSelection = provideArtifactSelection()
+watch(source, () => {
+  artifactSelection.pixel = undefined
+  artifactSelection.gray = 0
+  artifactSelection.outputGray = undefined
+})
 const presentation = algorithm?.presentation
 const mediaInputs = algorithm?.sampleContract.inputs.filter(input => input.schema.type === 'image') ?? []
 const fields = parameters?.fields ?? []
@@ -187,6 +195,13 @@ const refs = computed(() => ({
   ...boundRefs.value,
   ...Object.fromEntries(Object.entries(currentRun.value?.dataInstances ?? {}).map(([id, output]) => [id, output.dataRef])),
 }))
+watch(() => [artifactSelection.pixel, refs.value.gray] as const, ([pixel, gray]) => {
+  if (!pixel || !gray) return
+  const image = matrix(store.read(gray))
+  if (!image || pixel.x >= image.cols || pixel.y >= image.rows) return
+  artifactSelection.gray = valueAt(image, pixel.x, pixel.y)
+  artifactSelection.outputGray = undefined
+})
 const inspectedValues = computed(() => {
   void revision.value
   return { ...parameters?.values(), ...parameters?.values(selectedOperation.value?.id) }
@@ -517,7 +532,9 @@ onBeforeUnmount(() => {
           <div class="detail-images">
             <div v-for="entry in displayedNodes" :key="entry.port + ':' + entry.data.id">
               <p class="small muted">{{ entry.port }}</p>
-              <PipelineDataView :node="entry.data" :registry="registry" :store="store" :refs="refs" show-provenance />
+              <PipelineDataView :node="entry.data" :registry="registry" :store="store" :refs="refs" show-provenance
+                :parameter-values="inspectedValues" :empty="projection?.producers[entry.data.id]
+                  ? '待运行 · ' + projection?.graph.find(op => op.id === projection?.producers[entry.data.id])?.label : undefined" />
               <Button v-if="refs[entry.data.id] && entry.data.renderers.length && pinned.length < 2"
                 :label="pinned.includes(entry.data.id) ? '移出对比' : '加入对比'" size="small" text @click="pinNode(entry.data.id)" />
             </div>

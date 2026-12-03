@@ -1,7 +1,8 @@
-import type { Mat } from '@techstark/opencv-js'
+import type { KeyPointVector, Mat } from '@techstark/opencv-js'
 import type { ExecutorRegistration, OperationCall, RuntimeValue } from '../../core/execution/contracts'
 import type { PreviewValue } from '../../core/data/store'
 import { openCvOperations } from '../../operations/opencv/definitions'
+import { kernels, type KernelPreset } from '../../operations/opencv/teaching'
 import { loadOpenCv, type OpenCv } from './runtime'
 import { OPENCV_ENVIRONMENT, openCvSpec } from './spec'
 
@@ -30,7 +31,19 @@ function readMat(cv: OpenCv, value: unknown) {
 }
 
 type Outputs = (port: string) => Mat
-type Compute = (cv: OpenCv, read: (port: string) => unknown, output: Outputs, params: OperationCall['parameters']) => void | Promise<void>
+type Compute = (cv: OpenCv, read: (port: string) => unknown, output: Outputs, params: OperationCall['parameters'],
+  connected: ReadonlyMap<string, unknown>) => void | Promise<void>
+
+type FastOpenCv = OpenCv & {
+  FastFeatureDetector: new () => {
+    setThreshold(value: number): void
+    setNonmaxSuppression(enabled: boolean): void
+    setType(type: number): void
+    detect(gray: Mat, points: KeyPointVector, mask: Mat): void
+    delete(): void
+  }
+  FastFeatureDetector_TYPE_9_16: number
+}
 
 function adapter(implementationId: string, compute: Compute) {
   const definition = openCvOperations.find(operation => operation.id === implementationId)
@@ -51,7 +64,7 @@ function adapter(implementationId: string, compute: Compute) {
         return mat
       }
       try {
-        await compute(cv, port => call.read(call.inputs[port]).value, output, call.parameters)
+        await compute(cv, port => call.read(call.inputs[port]).value, output, call.parameters, call.outputs)
         call.signal.throwIfAborted()
         return Object.fromEntries([...matrices].map(([port, mat]) => {
           const target = definition.outputs.find(output => output.id === port)
@@ -69,6 +82,42 @@ function adapter(implementationId: string, compute: Compute) {
   }
 }
 
+function gaussianWeights(cv: OpenCv, size: number, weights: Mat) {
+  const impulse = cv.Mat.zeros(size, size, cv.CV_32F)
+  try {
+    impulse.data32F[(size * size - 1) / 2] = 1
+    cv.GaussianBlur(impulse, weights, new cv.Size(size, size), 0, 0, cv.BORDER_CONSTANT)
+  } finally {
+    impulse.delete()
+  }
+}
+
+function detectPoints(cv: OpenCv, gray: Mat, threshold: number, suppress: boolean, output: Mat, candidates?: Mat) {
+  const runtime = cv as FastOpenCv
+  const detector = new runtime.FastFeatureDetector()
+  const keypoints = new cv.KeyPointVector()
+  const mask = new cv.Mat()
+  try {
+    detector.setThreshold(threshold)
+    detector.setNonmaxSuppression(suppress)
+    detector.setType(runtime.FastFeatureDetector_TYPE_9_16)
+    detector.detect(gray, keypoints, mask)
+    const points: number[] = []
+    const allowed = candidates && new Set(Array.from({ length: candidates.rows }, (_, i) =>
+      candidates.intAt(i, 1) * gray.cols + candidates.intAt(i, 0)))
+    for (let i = 0; i < keypoints.size(); i++) {
+      const { x, y } = keypoints.get(i).pt
+      if (!allowed || allowed.has(y * gray.cols + x)) points.push(x, y)
+    }
+    output.create(Math.max(1, points.length / 2), 2, cv.CV_32S)
+    output.data32S.set(points.length ? points : [-1, -1])
+  } finally {
+    detector.delete()
+    keypoints.delete()
+    mask.delete()
+  }
+}
+
 export const openCvExecutor: ExecutorRegistration = {
   ...OPENCV_ENVIRONMENT,
   implementations: [
@@ -80,9 +129,88 @@ export const openCvExecutor: ExecutorRegistration = {
         rgba.delete()
       }
     }),
-    adapter('gaussian', (cv, read, output, { kernel }) => {
+    adapter('gaussian', (cv, read, output, { kernel }, connected) => {
       const size = Number(kernel)
-      cv.GaussianBlur(readMat(cv, read('input')), output('smooth'), new cv.Size(size, size), 0)
+      const gray = readMat(cv, read('input'))
+      if (!connected.has('weights')) {
+        cv.GaussianBlur(gray, output('smooth'), new cv.Size(size, size), 0)
+        return
+      }
+      const weights = output('weights')
+      const response = output('response')
+      gaussianWeights(cv, size, weights)
+      cv.filter2D(gray, response, cv.CV_32F, weights)
+      response.convertTo(output('smooth'), cv.CV_8U)
+    }),
+    adapter('gaussian-kernel', (cv, _read, output, { kernel }) => gaussianWeights(cv, Number(kernel), output('weights'))),
+    adapter('preset-kernel', (cv, _read, output, { kernel }) => {
+      const weights = output('weights')
+      weights.create(3, 3, cv.CV_32F)
+      weights.data32F.set(kernels[kernel as KernelPreset].flat())
+    }),
+    adapter('apply-kernel', (cv, read, output) => {
+      cv.filter2D(readMat(cv, read('input')), output('response'), cv.CV_32F, readMat(cv, read('weights')))
+    }),
+    adapter('quantize-image', (cv, read, output) => {
+      readMat(cv, read('response')).convertTo(output('image'), cv.CV_8U)
+    }),
+    adapter('gray-frequency', (cv, read, output) => {
+      const images = new cv.MatVector()
+      const mask = new cv.Mat()
+      try {
+        images.push_back(readMat(cv, read('input')))
+        cv.calcHist(images, [0], mask, output('frequency'), [256], [0, 256])
+      } finally {
+        images.delete()
+        mask.delete()
+      }
+    }),
+    adapter('gray-cumulative', (cv, read, output) => {
+      const integral = new cv.Mat()
+      try {
+        cv.integral(readMat(cv, read('frequency')), integral, cv.CV_64F)
+        const counts = output('count')
+        counts.create(256, 1, cv.CV_64F)
+        // 积分图第一行和第一列为零，第二列保存累计计数。
+        const data = counts.data64F
+        const sums = integral.data64F
+        for (let i = 0; i < data.length; i++) data[i] = sums[(i + 1) * 2 + 1]
+        counts.convertTo(output('ratio'), cv.CV_64F, 1 / counts.data64F[255])
+      } finally {
+        integral.delete()
+      }
+    }),
+    adapter('gray-scale', (cv, read, output) => {
+      const ratio = readMat(cv, read('ratio'))
+      const scaled = output('scaled')
+      const first = ratio.data64F.find(value => value > 0)!
+      if (first === 1) {
+        scaled.create(256, 1, cv.CV_64F)
+        scaled.data64F.set(Array.from({ length: 256 }, (_, gray) => gray))
+        return
+      }
+      ratio.convertTo(scaled, cv.CV_64F, 1, -first)
+      cv.threshold(scaled, scaled, 0, 0, cv.THRESH_TOZERO)
+      scaled.convertTo(scaled, cv.CV_64F, 255 / (1 - first))
+    }),
+    adapter('gray-quantize', (cv, read, output) => {
+      readMat(cv, read('scaled')).convertTo(output('lookup'), cv.CV_8U)
+    }),
+    adapter('gray-apply-lookup', (cv, read, output) => {
+      cv.LUT(readMat(cv, read('input')), readMat(cv, read('lookup')), output('equalized'))
+    }),
+    adapter('fast-candidates', (cv, read, output, { threshold }) =>
+      detectPoints(cv, readMat(cv, read('input')), Number(threshold), false, output('points'))),
+    adapter('fast-suppress', (cv, read, output, { threshold }) =>
+      detectPoints(cv, readMat(cv, read('input')), Number(threshold), true, output('points'), readMat(cv, read('candidates')))),
+    adapter('fast-mark', (cv, read, output) => {
+      const marked = output('corners')
+      cv.cvtColor(readMat(cv, read('input')), marked, cv.COLOR_GRAY2RGB)
+      const points = readMat(cv, read('points'))
+      for (let row = 0; row < points.rows; row++) {
+        const x = points.intAt(row, 0)
+        if (x >= 0) cv.circle(marked, new cv.Point(x, points.intAt(row, 1)), 3, new cv.Scalar(255, 70, 20), 1)
+      }
     }),
     adapter('sobel', (cv, read, output) => {
       const input = readMat(cv, read('input'))
@@ -133,10 +261,11 @@ export const openCvExecutor: ExecutorRegistration = {
         strong.delete()
       }
     }),
-    adapter('edge-hysteresis', (cv, read, output) => {
+    adapter('edge-hysteresis', (cv, read, output, _parameters, connected) => {
       const classes = readMat(cv, read('classes'))
       const candidates = new cv.Mat()
-      const labels = new cv.Mat()
+      const savedLabels = connected.has('labels')
+      const labels = savedLabels ? output('labels') : new cv.Mat()
       try {
         cv.threshold(classes, candidates, 0, 255, cv.THRESH_BINARY)
         const count = cv.connectedComponents(candidates, labels, 8, cv.CV_32S)
@@ -152,7 +281,7 @@ export const openCvExecutor: ExecutorRegistration = {
         for (let index = 0; index < result.length; index++) result[index] = retained[ids[index]]
       } finally {
         candidates.delete()
-        labels.delete()
+        if (!savedLabels) labels.delete()
       }
     }),
   ],

@@ -9,7 +9,9 @@ import { openCvArtifactCodec } from '../../src/executors/opencv/persistence'
 import type { SavedRun } from '../../src/core/execution/runJournal'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { canny } from '../../src/algorithms/edge-detection/canny'
+import { pipelineRegistrations } from '../../src/app/pipelineRegistry'
 import { createExperimentDatabase, type ExperimentDatabase } from '../../src/core/data/experimentDatabase'
+import { createPipelineRegistry } from '../../src/core/pipeline/registry'
 import { OPENCV_ENVIRONMENT } from '../../src/executors/opencv/spec'
 import MediaInput from '../../src/features/media-input/MediaInput.vue'
 import PipelineWorkspace from '../../src/workspace/PipelineWorkspace.vue'
@@ -32,9 +34,10 @@ function outputBlobs(call: OperationCall) {
   }]))
 }
 
-function open(database: ExperimentDatabase, categoryId: string, algorithm = canny, invoke?: (call: OperationCall) => ReturnType<typeof outputBlobs>) {
+function open(database: ExperimentDatabase, categoryId: string, algorithm = canny,
+  invoke?: (call: OperationCall) => ReturnType<typeof outputBlobs>, registry = testCannyRegistry(algorithm, invoke)) {
   const wrapper = mount(PipelineWorkspace, {
-    props: { database, categoryId, registry: testCannyRegistry(algorithm, invoke), artifactCodec: openCvArtifactCodec, algorithmId: algorithm.id, executorId: OPENCV_ENVIRONMENT.id },
+    props: { database, categoryId, registry, artifactCodec: openCvArtifactCodec, algorithmId: algorithm.id, executorId: OPENCV_ENVIRONMENT.id },
     global: { plugins: [PrimeVue], stubs: { teleport: true } }, attachTo: document.body,
   })
   const button = (label: string) => wrapper.get('button[aria-label="' + label + '"]')
@@ -52,6 +55,61 @@ function open(database: ExperimentDatabase, categoryId: string, algorithm = cann
   })
   return { wrapper, select, waitForSample, button }
 }
+
+test('五个经典实验共用素材，切回可恢复旧 Canny 及 FAST 标记图', async () => {
+  const db = createExperimentDatabase('classic-switch:' + crypto.randomUUID())
+  const categoryId = 'edge-detection'
+  const invoke = vi.fn(outputBlobs)
+  const first = open(db, categoryId, canny, invoke)
+  await first.select('视频帧 · 1.50 s', 1.5)
+  await first.waitForSample('1.50 s')
+  await first.button('运行全部').trigger('click')
+  await vi.waitFor(() => expect(first.wrapper.find('.result-info').exists()).toBe(true))
+  const [newest] = await db.list<SavedRun>('history:')
+  await db.write([['history:legacy-canny', { ...newest, id: 'legacy-canny', algorithmVersion: '2.0.0',
+    createdAt: newest.createdAt - 1 }]])
+  first.wrapper.unmount()
+
+  const registry = createPipelineRegistry({ ...pipelineRegistrations, executors: [...testCannyRegistry(canny, invoke).executors.values()] })
+  const app = open(db, categoryId, canny, invoke, registry)
+  const pick = async (name: string) => {
+    const entry = app.wrapper.findAll('[role="treeitem"]').find(item => item.text() === name)!
+    await entry.get('.p-tree-node-content').trigger('click')
+    expect(app.wrapper.get('h1').text()).toBe(name)
+    await vi.waitFor(() => expect(app.wrapper.get('.work-toolbar').text()).toContain('视频帧 · 1.50 s'))
+  }
+  const waitForImage = (name: string) => vi.waitFor(() =>
+    expect(app.wrapper.find('.comparison img[alt="' + name + '"]').exists()).toBe(true))
+  await waitForImage('边缘图')
+  expect(invoke).toHaveBeenCalledTimes(7)
+  await app.button('运行历史').trigger('click')
+  await app.wrapper.get('[aria-label="运行记录"]').setValue('legacy-canny')
+  await vi.waitFor(() => expect(app.wrapper.find('.history-results img[alt="边缘图"]').exists()).toBe(true))
+  expect(app.wrapper.get('.history-results').text()).toContain('2.0.0')
+  await app.button('关闭历史').trigger('click')
+  for (const name of ['高斯平滑', '直方图均衡化', '预设核卷积', 'FAST 角点检测', 'Canny 边缘检测']) {
+    await pick(name)
+    for (const button of app.wrapper.findAll('.pipeline button[data-operation]')) {
+      await button.trigger('click')
+      const inspector = app.wrapper.get('.work-inspector')
+      expect(inspector.find('.katex').exists(), name + ' ' + button.text()).toBe(true)
+      expect(inspector.find('.katex-error').exists(), name + ' ' + button.text()).toBe(false)
+      expect(inspector.findAll('.inspector-fields > p').some(item => item.text().includes('。')), button.text()).toBe(true)
+    }
+  }
+  await pick('FAST 角点检测')
+  await app.button('运行全部').trigger('click')
+  await waitForImage('角点标记图')
+  const fastCalls = invoke.mock.calls.length
+  await pick('Canny 边缘检测')
+  await waitForImage('边缘图')
+  await pick('FAST 角点检测')
+  await waitForImage('角点标记图')
+  expect(app.wrapper.text()).toContain('已恢复的运行')
+  expect(invoke).toHaveBeenCalledTimes(fastCalls)
+  app.wrapper.unmount()
+  await db.close()
+})
 
 test('分类各自恢复最新选择，同时仍可找回 A 并保留视频帧时间', async () => {
   const name = 'test:' + crypto.randomUUID()

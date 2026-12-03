@@ -54,7 +54,7 @@ test('Canny 改阈值只重算边缘，刷新和重选旧图后仍命中持久�
   params.set('low', 80)
   await run(first, 'A')
   expect(invoke).toHaveBeenCalledTimes(9)
-  expect(invoke.mock.calls.slice(-2).map(([call]) => [...call.outputs.keys()])).toEqual([['classes'], ['edges']])
+  expect(invoke.mock.calls.slice(-2).map(([call]) => [...call.outputs.keys()])).toEqual([['classes'], ['edges', 'labels']])
   expect(invoke.mock.calls.at(-2)?.[0].parameters.low).toBe(80)
   await run(first, 'B')
   expect(invoke).toHaveBeenCalledTimes(16)
