@@ -1,23 +1,23 @@
 import { expect, test } from 'vitest'
 import { canny } from '../../src/algorithms/edge-detection/canny'
 import { testCannyRegistry } from '../fixtures/canny'
-import { createParameterStore, formatTemplate } from '../../src/core/pipeline/parameters'
+import { createParameterStore, formatTemplate, restoreParameterStore } from '../../src/core/pipeline/parameters'
 import { branching, fixtureRegistry, operations } from '../fixtures/runtime'
 
 test('算法级阈值只更新绑定实例，快照与当前代码可以独立变化', () => {
   const model = testCannyRegistry().resolve('canny', 'opencv-wasm')
   const store = createParameterStore(model)
   expect(store.fields.map(({ spec }) => spec.id)).toEqual(['low', 'high'])
-  expect(store.snapshot().operationParameters['detect-edges']).toMatchObject({ low: 50, high: 150 })
+  expect(store.snapshot().operationParameters['classify-edges']).toMatchObject({ low: 50, high: 150 })
   store.set('low', 80)
   const run = store.snapshot()
   store.set('low', 95)
-  expect(run.operationParameters['detect-edges'].low).toBe(80)
-  expect(formatTemplate('Canny({low}, {high})', store.values('detect-edges'))).toBe('Canny(95, 150)')
+  expect(run.operationParameters['classify-edges'].low).toBe(80)
+  expect(formatTemplate('Canny({low}, {high})', store.values('classify-edges'))).toBe('Canny(95, 150)')
   store.set('low', 160)
-  expect(() => store.snapshot()).toThrow('detect-edges')
+  expect(() => store.snapshot()).toThrow('classify-edges')
   expect(() => createParameterStore({ ...model, algorithm: { ...canny, parameterBindings: {
-    low: [{ operationNodeId: 'detect-edges', parameterId: 'missing' }],
+    low: [{ operationNodeId: 'classify-edges', parameterId: 'missing' }],
   } } })).toThrow('parameterBindings/low')
 })
 
@@ -35,4 +35,7 @@ test('同一算子的两个实例独立应用默认值、覆盖和手动编辑',
   const snapshot = store.snapshot()
   expect(snapshot.operationParameters['d-left'].factor).toBe(5)
   expect(snapshot.operationParameters['c-right'].factor).toBe(2)
+  const { store: restored } = restoreParameterStore(registry.resolve(algorithm.id, 'fixture'), snapshot)
+  expect(restored.value('factor', 'd-left')).toBe(5)
+  expect(restored.value('factor', 'c-right')).toBe(2)
 })

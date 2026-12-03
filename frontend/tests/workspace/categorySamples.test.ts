@@ -35,14 +35,21 @@ function outputBlobs(call: OperationCall) {
 function open(database: ExperimentDatabase, categoryId: string, algorithm = canny, invoke?: (call: OperationCall) => ReturnType<typeof outputBlobs>) {
   const wrapper = mount(PipelineWorkspace, {
     props: { database, categoryId, registry: testCannyRegistry(algorithm, invoke), artifactCodec: openCvArtifactCodec, algorithmId: algorithm.id, executorId: OPENCV_ENVIRONMENT.id },
-    global: { plugins: [PrimeVue] }, attachTo: document.body,
-  })
-  const select = (label: string, time?: number) => wrapper.getComponent(MediaInput).vm.$emit('select', {
-    label, blob: new Blob([label], { type: 'image/png' }),
-    metadata: time === undefined ? {} : { source: 'video-frame', time },
+    global: { plugins: [PrimeVue], stubs: { teleport: true } }, attachTo: document.body,
   })
   const button = (label: string) => wrapper.get('button[aria-label="' + label + '"]')
-  const waitForSample = (name: string) => vi.waitFor(() => expect(wrapper.get('[aria-label="已保存素材"]').text()).toContain(name))
+  const select = async (label: string, time?: number) => {
+    if (!wrapper.findComponent(MediaInput).exists()) await button('选择素材').trigger('click')
+    wrapper.getComponent(MediaInput).vm.$emit('select', {
+      label, blob: new Blob([label], { type: 'image/png' }),
+      metadata: time === undefined ? {} : { source: 'video-frame', time },
+    })
+    await wrapper.vm.$nextTick()
+  }
+  const waitForSample = (name: string) => vi.waitFor(async () => {
+    const rows = await database.list<{ name: string }>('category-sample:' + categoryId + ':')
+    expect(rows.some(row => row.name.includes(name))).toBe(true)
+  })
   return { wrapper, select, waitForSample, button }
 }
 
@@ -50,17 +57,17 @@ test('分类各自恢复最新选择，同时仍可找回 A 并保留视频帧�
   const name = 'test:' + crypto.randomUUID()
   const db = createExperimentDatabase(name)
   const categoryA = open(db, 'A')
-  categoryA.select('图像 A')
+  await categoryA.select('图像 A')
   await categoryA.waitForSample('图像 A')
-  const picker = categoryA.wrapper.get<HTMLSelectElement>('[aria-label="已保存素材"]')
-  const imageId = picker.element.value
-  categoryA.select('视频帧 · 2.25 s', 2.25)
+  const imageId = await db.read<string>('category-selected:A')
+  expect(imageId).toBeDefined()
+  await categoryA.select('视频帧 · 2.25 s', 2.25)
   await categoryA.waitForSample('2.25 s')
-  expect(picker.element.value).not.toBe(imageId)
+  expect(await db.read('category-selected:A')).not.toBe(imageId)
   categoryA.wrapper.unmount()
 
   const categoryB = open(db, 'B')
-  categoryB.select('图像 B')
+  await categoryB.select('图像 B')
   await categoryB.waitForSample('图像 B')
   expect(categoryB.wrapper.text()).not.toContain('视频帧')
   categoryB.wrapper.unmount()
@@ -68,15 +75,17 @@ test('分类各自恢复最新选择，同时仍可找回 A 并保留视频帧�
 
   const reopened = createExperimentDatabase(name)
   const restored = open(reopened, 'A')
-  await vi.waitFor(() => expect(restored.wrapper.get('.file-state').text()).toBe('视频帧 · 2.25 s'))
+  await vi.waitFor(() => expect(restored.wrapper.get('.work-toolbar').text()).toContain('视频帧 · 2.25 s'))
   const saved = await reopened.list<{ resources: { metadata: { time?: number } }[] }>('category-sample:A:')
   expect(saved.some(record => record.resources[0].metadata.time === 2.25)).toBe(true)
-  await restored.wrapper.get('[aria-label="已保存素材"]').setValue(imageId)
-  await vi.waitFor(() => expect(restored.wrapper.get('.file-state').text()).toBe('图像 A'))
+  await restored.button('选择素材').trigger('click')
+  await restored.wrapper.get('[aria-label="已保存素材"]').setValue(imageId!)
+  await vi.waitFor(async () => expect(await reopened.read('category-selected:A')).toBe(imageId))
+  await vi.waitFor(() => expect(restored.wrapper.get('.work-toolbar').text()).toContain('图像 A'))
   restored.wrapper.unmount()
 
   const other = open(reopened, 'B')
-  await vi.waitFor(() => expect(other.wrapper.get('.file-state').text()).toBe('图像 B'))
+  await vi.waitFor(() => expect(other.wrapper.get('.work-toolbar').text()).toContain('图像 B'))
   other.wrapper.unmount()
 
   const incompatible = open(reopened, 'A', {
@@ -84,8 +93,8 @@ test('分类各自恢复最新选择，同时仍可找回 A 并保留视频帧�
     sampleContract: { ...canny.sampleContract, constraints: [{ type: 'image-limits', arguments: { maxBytes: 1 } }] },
   })
   await vi.waitFor(() => expect(incompatible.wrapper.get('[role="alert"]').text()).toContain('不得超过'))
-  expect(incompatible.wrapper.get('button[aria-label="运行 Canny"]').attributes('disabled')).toBeDefined()
-  expect(incompatible.wrapper.get('.file-state').text()).toBe('图像 A')
+  expect(incompatible.wrapper.get('button[aria-label="运行全部"]').attributes('disabled')).toBeDefined()
+  expect(incompatible.wrapper.get('.work-toolbar').text()).toContain('图像 A')
   incompatible.wrapper.unmount()
   await reopened.close()
 })
@@ -93,7 +102,7 @@ test('分类各自恢复最新选择，同时仍可找回 A 并保留视频帧�
 test('新素材选择优先于未完成的旧素材恢复', async () => {
   const db = createExperimentDatabase('test:' + crypto.randomUUID())
   const initial = open(db, 'A')
-  initial.select('旧图')
+  await initial.select('旧图')
   await initial.waitForSample('旧图')
   initial.wrapper.unmount()
 
@@ -106,16 +115,16 @@ test('新素材选择优先于未完成的旧素材恢复', async () => {
   }
   const current = open(db, 'A')
   await vi.waitFor(() => expect(complete).toBeDefined())
-  current.select('新图')
+  await current.select('新图')
   await current.waitForSample('新图')
   complete()
   await flushPromises()
-  expect(current.wrapper.get('.file-state').text()).toBe('新图')
+  expect(current.wrapper.get('.work-toolbar').text()).toContain('新图')
   current.wrapper.unmount()
   await db.close()
 })
 
-test('刷新可对比历史结果并逐节点回放，历史不会改变当前阈值或触发计算', async () => {
+test('刷新将最新兼容结果装回流程，手动对比和回放不改动当前结果', async () => {
   const name = 'history-ui:' + crypto.randomUUID()
   const invoke = vi.fn(outputBlobs)
   const database = createExperimentDatabase(name)
@@ -123,29 +132,43 @@ test('刷新可对比历史结果并逐节点回放，历史不会改变当前�
   const run = async (low: number) => {
     first.wrapper.findAllComponents(InputNumber)[0].vm.$emit('update:modelValue', low)
     await first.wrapper.vm.$nextTick()
-    await first.button('运行 Canny').trigger('click')
+    await first.button('运行全部').trigger('click')
     await vi.waitFor(() => expect(first.wrapper.get('.result-info').text()).toMatch(new RegExp('低阈值\\s+' + low)))
   }
-  first.select('保留原图')
+  await first.select('保留原图')
   await first.waitForSample('保留原图')
   await run(60)
   await run(80)
-  expect(invoke).toHaveBeenCalledTimes(5)
+  expect(invoke).toHaveBeenCalledTimes(9)
+  const originals = await database.list<SavedRun>('history:')
+  const latest = originals.find(record => record.parameters.low === 80)!
+  await database.write([
+    ['history:older-version', { ...latest, id: 'older-version', createdAt: latest.createdAt + 1, algorithmVersion: '1.0.0' }],
+    ['history:other-executor', { ...latest, id: 'other-executor', createdAt: latest.createdAt + 2, executorId: 'other' }],
+    ['history:bad-parameters', { ...latest, id: 'bad-parameters', createdAt: latest.createdAt + 3, parameters: { low: 99, high: 150 } }],
+    ['history:other-category', { ...latest, id: 'other-category', createdAt: latest.createdAt + 4, categoryId: 'other' }],
+  ])
   first.wrapper.unmount()
   await database.close()
 
   const reopened = createExperimentDatabase(name)
   const current = open(reopened, 'edge-detection', canny, invoke)
+  await vi.waitFor(() => expect(current.wrapper.get('.result-info').text()).toMatch(/低阈值\s+80/))
+  expect(current.wrapper.text()).toContain('已恢复的运行 · 原状态：成功')
+  await vi.waitFor(() => expect(current.wrapper.findAll('.pipeline img')).toHaveLength(10))
+  await current.wrapper.get('.pipeline button[aria-label="边缘图"]').trigger('click')
+  await vi.waitFor(() => expect(current.wrapper.get('.step-detail img').attributes('alt')).toBe('边缘图'))
   await current.button('运行历史').trigger('click')
-  const runs = (await reopened.list<SavedRun>('history:')).sort((a, b) => Number(b.parameters.low) - Number(a.parameters.low))
-  await vi.waitFor(() => expect(current.wrapper.findAll('[aria-label="运行记录"] option')).toHaveLength(2))
+  const runs = originals.sort((a, b) => Number(b.parameters.low) - Number(a.parameters.low))
+  await vi.waitFor(() => expect(current.wrapper.findAll('[aria-label="运行记录"] option')).toHaveLength(6))
   await current.wrapper.get('[aria-label="运行记录"]').setValue(runs[0].id)
   await current.wrapper.get('[aria-label="对比记录"]').setValue(runs[1].id)
-  await vi.waitFor(() => expect(current.wrapper.findAll('.history-results img')).toHaveLength(4))
-  expect(current.wrapper.findAll('.historical-parameters').map(item => item.text())).toEqual([
+  await vi.waitFor(() => expect(current.wrapper.findAll('.run-comparison img')).toHaveLength(4))
+  expect(current.wrapper.findAll('.run-comparison .historical-parameters').map(item => item.text())).toEqual([
     '低阈值 80 · 高阈值 150', '低阈值 60 · 高阈值 150',
   ])
-  expect(current.wrapper.findAllComponents(InputNumber)[0].props('modelValue')).toBe(50)
+  await current.wrapper.get('[data-operation="classify-edges"]').trigger('click')
+  expect(current.wrapper.findAllComponents(InputNumber)[0].props('modelValue')).toBe(80)
 
   await current.wrapper.get('[aria-label="对比记录"]').setValue('')
   await current.button('开始回放').trigger('click')
@@ -156,26 +179,124 @@ test('刷新可对比历史结果并逐节点回放，历史不会改变当前�
   expect(current.wrapper.get('.history-step').text()).toContain('实际计算')
   await vi.waitFor(() => expect(current.wrapper.get('.history-results img').attributes('alt')).toBe('边缘图'))
   await current.button('上一节点').trigger('click')
-  expect(current.wrapper.get('.history-step').text()).toContain('缓存命中')
-  expect(invoke).toHaveBeenCalledTimes(5)
+  expect(current.wrapper.get('.history-step').text()).toContain('双阈值分类')
+  expect(invoke).toHaveBeenCalledTimes(9)
+  expect(await reopened.list('history:')).toHaveLength(6)
   current.wrapper.unmount()
   await reopened.close()
+})
+
+test('部分运行可原位续跑，恢复和下一步保留旧记录与原有预览', async () => {
+  const db = createExperimentDatabase('resume:' + crypto.randomUUID())
+  const invoke = vi.fn(outputBlobs)
+  const first = open(db, 'edge-detection', canny, invoke)
+  await first.select('续跑素材')
+  await first.waitForSample('续跑素材')
+  await first.button('单步运行').trigger('click')
+  await vi.waitFor(async () => expect((await db.list<SavedRun>('history:'))[0]?.status).toBe('partial'))
+  const [previous] = await db.list<SavedRun>('history:')
+  first.wrapper.unmount()
+
+  const resumed = open(db, 'edge-detection', canny, invoke)
+  await vi.waitFor(() => expect(resumed.wrapper.get('.operation-item:has([data-operation="smooth-image"])').text()).toContain('下一步'))
+  await vi.waitFor(() => expect(resumed.wrapper.findAll('.pipeline img')).toHaveLength(2))
+  expect(resumed.wrapper.text()).toContain('已恢复的运行 · 原状态：部分完成')
+  expect(invoke).toHaveBeenCalledTimes(1)
+  expect(await db.list('history:')).toEqual([previous])
+  await resumed.button('单步运行').trigger('click')
+  await vi.waitFor(() => expect(resumed.wrapper.findAll('.pipeline img')).toHaveLength(3))
+  expect(invoke).toHaveBeenCalledTimes(2)
+  await vi.waitFor(async () => {
+    const records = await db.list<SavedRun>('history:')
+    expect(records).toHaveLength(2)
+    expect(records.find(record => record.id === previous.id)).toEqual(previous)
+    expect(records.find(record => record.id !== previous.id)?.steps.map(step => step.operationId)).toEqual(['to-gray', 'smooth-image'])
+  })
+  resumed.wrapper.unmount()
+  await db.close()
+})
+
+test('兼容记录中只恢复可读产物和依赖仍就绪的分支，换回素材可以再恢复', async () => {
+  const db = createExperimentDatabase('missing-artifact:' + crypto.randomUUID())
+  const invoke = vi.fn(outputBlobs)
+  const first = open(db, 'edge-detection', canny, invoke)
+  await first.select('保存的图')
+  await first.waitForSample('保存的图')
+  const id = await db.read<string>('category-selected:edge-detection')
+  await first.button('运行全部').trigger('click')
+  await vi.waitFor(() => expect(first.wrapper.find('.result-info').exists()).toBe(true))
+  const [record] = await db.list<SavedRun>('history:')
+  first.wrapper.unmount()
+
+  const read = db.read
+  const missing = new Set(['magnitude', 'classes'].map(node => 'artifact:' + record.steps.find(step => step.artifacts[node])?.artifacts[node]))
+  db.read = key => missing.has(key) ? Promise.resolve(undefined) : read(key)
+  const restored = open(db, 'edge-detection', canny, invoke)
+  await vi.waitFor(() => expect(restored.wrapper.text()).toContain('已恢复的运行 · 原状态：成功'))
+  const images = () => restored.wrapper.findAll('.pipeline img').map(img => img.attributes('alt'))
+  await vi.waitFor(() => expect(images()).toContain('细化图'))
+  expect(images()).toContain('梯度方向')
+  expect(images()).not.toContain('梯度幅值')
+  expect(images()).not.toContain('强弱边缘图')
+  expect(images()).not.toContain('边缘图')
+  await restored.select('另一素材')
+  await restored.waitForSample('另一素材')
+  expect(restored.wrapper.text()).not.toContain('已恢复的运行')
+  await restored.button('选择素材').trigger('click')
+  await restored.wrapper.get('[aria-label="已保存素材"]').setValue(id!)
+  await vi.waitFor(() => expect(images()).toContain('细化图'))
+  expect(invoke).toHaveBeenCalledTimes(7)
+  restored.wrapper.unmount()
+  await db.close()
+})
+
+test('恢复等待产物时修改参数，迟到的历史不会覆盖编辑', async () => {
+  const db = createExperimentDatabase('recovery-race:' + crypto.randomUUID())
+  const invoke = vi.fn(outputBlobs)
+  const first = open(db, 'edge-detection', canny, invoke)
+  await first.select('保存的图')
+  await first.waitForSample('保存的图')
+  first.wrapper.findAllComponents(InputNumber)[0].vm.$emit('update:modelValue', 80)
+  await first.wrapper.vm.$nextTick()
+  await first.button('运行全部').trigger('click')
+  await vi.waitFor(() => expect(first.wrapper.find('.result-info').exists()).toBe(true))
+  const [record] = await db.list<SavedRun>('history:')
+  first.wrapper.unmount()
+
+  const read = db.read
+  let complete!: () => void
+  db.read = async <T>(key: string) => {
+    const value = await read<T>(key)
+    if (key === 'artifact:' + record.steps[0].artifacts.gray) await new Promise<void>(resolve => { complete = resolve })
+    return value
+  }
+  const reopened = open(db, 'edge-detection', canny, invoke)
+  await vi.waitFor(() => expect(complete).toBeDefined())
+  reopened.wrapper.findAllComponents(InputNumber)[0].vm.$emit('update:modelValue', 65)
+  complete()
+  await flushPromises()
+  expect(reopened.wrapper.findAllComponents(InputNumber)[0].props('modelValue')).toBe(65)
+  expect(reopened.wrapper.text()).not.toContain('已恢复的运行')
+  expect(invoke).toHaveBeenCalledTimes(7)
+  expect(await db.list('history:')).toHaveLength(1)
+  reopened.wrapper.unmount()
+  await db.close()
 })
 
 test('历史能显示失败节点和缺失产物，本地写入失败时仍可处理素材', async () => {
   const db = createExperimentDatabase('history-errors:' + crypto.randomUUID())
   const invoke = vi.fn(outputBlobs)
   const app = open(db, 'edge-detection', canny, invoke)
-  app.select('旧图')
+  await app.select('旧图')
   await app.waitForSample('旧图')
-  await app.button('运行 Canny').trigger('click')
+  await app.button('运行全部').trigger('click')
   await vi.waitFor(() => expect(app.wrapper.find('.result-info').exists()).toBe(true))
   const [first] = await db.list<SavedRun>('history:')
   const write = db.write
-  app.select('新图')
+  await app.select('新图')
   await app.waitForSample('新图')
   invoke.mockImplementationOnce(() => { throw new Error('测试失败') })
-  await app.button('运行 Canny').trigger('click')
+  await app.button('运行全部').trigger('click')
   await vi.waitFor(() => expect(app.wrapper.get('[role="alert"]').text()).toContain('测试失败'))
 
   const read = db.read
@@ -192,7 +313,7 @@ test('历史能显示失败节点和缺失产物，本地写入失败时仍可�
 
   db.write = (entries, signal) => entries.some(([key]) => key.startsWith('history:'))
     ? Promise.reject(new Error('空间不足')) : write(entries, signal)
-  await app.button('运行 Canny').trigger('click')
+  await app.button('运行全部').trigger('click')
   await vi.waitFor(() => expect(app.wrapper.find('.result-info').exists()).toBe(true))
   expect(app.wrapper.text()).toContain('刷新后可能丢失')
   expect((await db.list<SavedRun>('history:')).some(run => run.id === first.id)).toBe(true)
@@ -204,13 +325,13 @@ test('未开始的防抖任务不产生历史记录', async () => {
   const database = createExperimentDatabase('debounce-history:' + crypto.randomUUID())
   const algorithm = { ...canny, parameters: canny.parameters?.map(spec => ({ ...spec, updatePolicy: 'debounce' as const })) }
   const app = open(database, 'edge-detection', algorithm)
-  app.select('A')
+  await app.select('A')
   await app.waitForSample('A')
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
     app.wrapper.findAllComponents(InputNumber)[0].vm.$emit('update:modelValue', 70)
     await vi.advanceTimersByTimeAsync(299)
-    app.select('B')
+    await app.select('B')
     await vi.advanceTimersByTimeAsync(301)
     expect(await database.list('history:')).toEqual([])
   } finally {

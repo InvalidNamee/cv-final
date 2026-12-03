@@ -11,7 +11,7 @@ export interface MediaSelection {
   metadata?: Readonly<Record<string, unknown>>
 }
 
-const props = defineProps<{ playerTarget?: string; preferredSampleIds?: readonly string[]; selectedLabel?: string; selectionReset?: number }>()
+const props = defineProps<{ playerTarget?: string; preferredSampleIds?: readonly string[]; selectedLabel?: string; selectionReset?: number; retainSelection?: boolean }>()
 const samples = computed(() => {
   const preferred = new Set(props.preferredSampleIds)
   return [...SAMPLES.filter(sample => preferred.has(sample.id)), ...SAMPLES.filter(sample => !preferred.has(sample.id))]
@@ -48,7 +48,7 @@ function beginSelection() {
   closeVideo()
   error.value = ''
   currentName.value = ''
-  emit('select', null)
+  if (!props.retainSelection) emit('select', null)
   return ++revision
 }
 

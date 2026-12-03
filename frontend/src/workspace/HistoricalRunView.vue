@@ -11,12 +11,13 @@ import PipelineDataView from './PipelineDataView.vue'
 const props = defineProps<{
   run: SavedRun
   stepIndex?: number
+  overview?: boolean
   registry: RuntimeRegistry<Component>
   database: ExperimentDatabase
   codec: ArtifactCodec
 }>()
 
-const statusLabels = { succeeded: '成功', failed: '失败', cancelled: '已取消', interrupted: '已中断', running: '运行中' }
+const statusLabels = { succeeded: '成功', failed: '失败', cancelled: '已取消', interrupted: '已中断', running: '运行中', partial: '部分完成' }
 const store = createDataStore()
 const step = computed(() => props.run.steps[props.stepIndex ?? -1])
 const nodes = computed(() => step.value?.views ?? [...props.run.inputs, ...props.run.outputs])
@@ -86,7 +87,7 @@ watch(() => [props.run, step.value] as const, ([run, selected], _, onCleanup) =>
       <p v-if="step.error" class="small">{{ step.error }}</p>
     </div>
     <p v-if="failed" class="small" role="status">部分产物不可用</p>
-    <div class="historical-images">
+    <div class="historical-images" :class="{ overview }">
       <PipelineDataView v-for="node in nodes" :key="node.id" :node="node" :registry="registry"
         :store="store" :refs="refs" :empty="loading ? '正在读取' : '产物不可用'" />
     </div>
@@ -96,4 +97,5 @@ watch(() => [props.run, step.value] as const, ([run, selected], _, onCleanup) =>
 <style scoped>
 .historical-run { display: grid; gap: var(--space-2); min-width: 0; }
 .historical-images { display: grid; gap: var(--space-3); --preview-height: clamp(140px, 21dvh, 220px); }
+.historical-images.overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 </style>

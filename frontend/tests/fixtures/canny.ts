@@ -38,6 +38,7 @@ export function fakeOpenCv() {
     rows = 3
     cols = 4
     delete = vi.fn()
+    convertTo = vi.fn()
     clone = () => new FakeMat()
     constructor() { matrices.push(this) }
   }

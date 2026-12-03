@@ -30,7 +30,7 @@ function readMat(cv: OpenCv, value: unknown) {
 }
 
 type Outputs = (port: string) => Mat
-type Compute = (cv: OpenCv, input: unknown, output: Outputs, params: OperationCall['parameters']) => void | Promise<void>
+type Compute = (cv: OpenCv, read: (port: string) => unknown, output: Outputs, params: OperationCall['parameters']) => void | Promise<void>
 
 function adapter(implementationId: string, compute: Compute) {
   const definition = openCvOperations.find(operation => operation.id === implementationId)
@@ -51,7 +51,7 @@ function adapter(implementationId: string, compute: Compute) {
         return mat
       }
       try {
-        await compute(cv, call.read(call.inputs.input).value, output, call.parameters)
+        await compute(cv, port => call.read(call.inputs[port]).value, output, call.parameters)
         call.signal.throwIfAborted()
         return Object.fromEntries([...matrices].map(([port, mat]) => {
           const target = definition.outputs.find(output => output.id === port)
@@ -72,28 +72,88 @@ function adapter(implementationId: string, compute: Compute) {
 export const openCvExecutor: ExecutorRegistration = {
   ...OPENCV_ENVIRONMENT,
   implementations: [
-    adapter('grayscale', async (cv, input, output) => {
-      const rgba = await readRgba(cv, input)
+    adapter('grayscale', async (cv, read, output) => {
+      const rgba = await readRgba(cv, read('input'))
       try {
         cv.cvtColor(rgba, output('gray'), cv.COLOR_RGBA2GRAY)
       } finally {
         rgba.delete()
       }
     }),
-    adapter('gaussian', (cv, input, output, { kernel }) => {
+    adapter('gaussian', (cv, read, output, { kernel }) => {
       const size = Number(kernel)
-      cv.GaussianBlur(readMat(cv, input), output('smooth'), new cv.Size(size, size), 0)
+      cv.GaussianBlur(readMat(cv, read('input')), output('smooth'), new cv.Size(size, size), 0)
     }),
-    adapter('sobel', (cv, input, output) => {
-      const mat = readMat(cv, input)
-      const gx = output('gradient-x')
-      const gy = output('gradient-y')
-      cv.Sobel(mat, gx, cv.CV_32F, 1, 0)
-      cv.Sobel(mat, gy, cv.CV_32F, 0, 1)
-      cv.cartToPolar(gx, gy, output('magnitude'), output('angle'), true)
+    adapter('sobel', (cv, read, output) => {
+      const input = readMat(cv, read('input'))
+      cv.Sobel(input, output('gradient-x'), cv.CV_16S, 1, 0, 3, 1, 0, cv.BORDER_REPLICATE)
+      cv.Sobel(input, output('gradient-y'), cv.CV_16S, 0, 1, 3, 1, 0, cv.BORDER_REPLICATE)
     }),
-    adapter('canny', (cv, input, output, { low, high, aperture, l2 }) => {
-      cv.Canny(readMat(cv, input), output('edges'), Number(low), Number(high), Number(aperture), Boolean(l2))
+    adapter('gradient-polar', (cv, read, output) => {
+      const gx = new cv.Mat()
+      const gy = new cv.Mat()
+      const squareY = new cv.Mat()
+      try {
+        readMat(cv, read('gradient-x')).convertTo(gx, cv.CV_32F)
+        readMat(cv, read('gradient-y')).convertTo(gy, cv.CV_32F)
+        cv.cartToPolar(gx, gy, output('magnitude'), output('angle'), true)
+        const squared = output('squared')
+        cv.multiply(gx, gx, squared)
+        cv.multiply(gy, gy, squareY)
+        cv.add(squared, squareY, squared)
+      } finally {
+        gx.delete()
+        gy.delete()
+        squareY.delete()
+      }
+    }),
+    adapter('nonmax', (cv, read, output) => {
+      const runtime = cv as OpenCv & { Canny1?: (dx: Mat, dy: Mat, out: Mat, low: number, high: number, l2: boolean) => void }
+      if (!runtime.Canny1) throw new Error('当前 OpenCV.js 无法运行梯度输入，请重试')
+      const mask = new cv.Mat()
+      try {
+        runtime.Canny1(readMat(cv, read('gradient-x')), readMat(cv, read('gradient-y')), mask, 0, 0, true)
+        const squared = readMat(cv, read('squared'))
+        cv.bitwise_and(squared, squared, output('thinned'), mask)
+      } finally {
+        mask.delete()
+      }
+    }),
+    adapter('edge-threshold', (cv, read, output, { low, high }) => {
+      const thinned = readMat(cv, read('thinned'))
+      const candidates = new cv.Mat()
+      const strong = new cv.Mat()
+      try {
+        cv.threshold(thinned, candidates, Number(low) ** 2, 127, cv.THRESH_BINARY)
+        cv.threshold(thinned, strong, Number(high) ** 2, 128, cv.THRESH_BINARY)
+        cv.add(candidates, strong, candidates)
+        candidates.convertTo(output('classes'), cv.CV_8U)
+      } finally {
+        candidates.delete()
+        strong.delete()
+      }
+    }),
+    adapter('edge-hysteresis', (cv, read, output) => {
+      const classes = readMat(cv, read('classes'))
+      const candidates = new cv.Mat()
+      const labels = new cv.Mat()
+      try {
+        cv.threshold(classes, candidates, 0, 255, cv.THRESH_BINARY)
+        const count = cv.connectedComponents(candidates, labels, 8, cv.CV_32S)
+        const retained = new Uint8Array(count)
+        const edges = output('edges')
+        edges.create(classes.rows, classes.cols, cv.CV_8UC1)
+        const ids = labels.data32S
+        const pixels = classes.data
+        for (let index = 0; index < pixels.length; index++) {
+          if (pixels[index] === 255) retained[ids[index]] = 255
+        }
+        const result = edges.data
+        for (let index = 0; index < result.length; index++) result[index] = retained[ids[index]]
+      } finally {
+        candidates.delete()
+        labels.delete()
+      }
     }),
   ],
 }
@@ -105,11 +165,14 @@ export async function renderImagePreview(data: RuntimeValue, options?: Readonly<
   const { cv } = await loadOpenCv()
   const mat = readMat(cv, data.value)
   const canvas = document.createElement('canvas')
-  const display = data.schema.dtype === 'float32' ? new cv.Mat() : undefined
+  const display = ['float32', 'int16'].includes(data.schema.dtype ?? '') ? new cv.Mat() : undefined
+  const magnitude = options?.sqrt ? new cv.Mat() : undefined
   try {
-    if (display) cv.convertScaleAbs(mat, display, Number(options?.scale ?? 1))
+    if (magnitude) cv.sqrt(mat, magnitude)
+    if (display) cv.convertScaleAbs(magnitude ?? mat, display, Number(options?.scale ?? 1))
     cv.imshow(canvas, display ?? mat)
   } finally {
+    magnitude?.delete()
     display?.delete()
   }
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))

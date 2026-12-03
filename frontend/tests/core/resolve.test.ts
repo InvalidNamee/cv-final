@@ -9,11 +9,11 @@ import { imageSample, testCannyRegistry } from '../fixtures/canny'
 const graph = canny.pipeline
 const withGraph = (delta: Partial<PipelineDefinition>) => ({ ...canny, pipeline: { ...graph, ...delta } })
 
-test('Canny 定义通过校验并解析正确的并行分支、输入和输出', () => {
+test('Canny 定义通过校验并解析逐步执行的输入和输出', () => {
   const model = testCannyRegistry().resolve('canny', 'opencv-wasm')
   expect(model.sequence.slice(0, 2).map(op => op.node.id)).toEqual(['to-gray', 'smooth-image'])
-  expect(model.operations.get('preview-gradient')?.inputs.get('input')).toBe(model.operations.get('detect-edges')?.inputs.get('input'))
-  expect(model.operations.get('detect-edges')?.outputs.get('edges')?.id).toBe('edges')
+  expect(model.operations.get('thin-edges')?.inputs.get('gradient-x')).toBe(model.operations.get('sobel-gradient')?.outputs.get('gradient-x'))
+  expect(model.operations.get('link-edges')?.outputs.get('edges')?.id).toBe('edges')
   const sample = imageSample()
   expect(bindSample(canny, sample).get('original')).toBe(sample.resources[0])
   expect(() => bindSample(canny, { ...sample, resources: [] })).toThrow('sample/image-sample/image')
@@ -29,8 +29,8 @@ test('无效定义会被拒绝并标出对应位置', () => {
   expect(() => resolve({ edges: graph.edges.slice(1) })).toThrow('to-gray/inputs/input')
   expect(() => resolve({ edges: graph.edges.map(edge => edge.id === 'gray:smooth-image'
     ? { ...edge, from: { nodeId: 'smooth' } } : edge) })).toThrow('循环依赖')
-  expect(() => resolve({ operationNodes: graph.operationNodes.map(node => node.id === 'detect-edges'
-    ? { ...node, parameterOverrides: { low: 200 } } : node) })).toThrow('detect-edges/parameters')
+  expect(() => resolve({ operationNodes: graph.operationNodes.map(node => node.id === 'classify-edges'
+    ? { ...node, parameterOverrides: { low: 200 } } : node) })).toThrow('classify-edges/parameters')
   expect(() => resolve({ dataNodes: graph.dataNodes.map(node => node.id === 'original'
     ? { ...node, renderers: [{ rendererId: 'image', source: 'actual', bindings: { image: 'missing' } }] } : node) })).toThrow('rendererBindings/missing')
   expect(() => testCannyRegistry({ ...canny, sampleBindings: { image: 'gray' } }).resolve('canny', 'opencv-wasm')).toThrow('sampleBindings/image')
@@ -49,4 +49,14 @@ test('从端口依赖编译乱序声明的分支与汇合', async () => {
     [['left', 'left'], ['right', 'right'], ['other', 'b']],
   )
   expect([...plan.operations.get('z-split')!.outputs.keys()]).toEqual(['a', 'b'])
+})
+
+test('图投影保留分支、汇合和多个具名端口的真实关系', async () => {
+  const { branching, fixtureRegistry } = await import('../fixtures/runtime')
+  const { projectPipeline } = await import('../../src/core/pipeline/projection')
+  const projection = projectPipeline(fixtureRegistry().resolve(branching.id, 'fixture'))
+  expect(projection.producers).toMatchObject({ a: 'z-split', b: 'z-split', left: 'd-left', right: 'c-right' })
+  const join = projection.graph.find(op => op.id === 'a-join')!
+  expect(join.inputs.map(({ port, data }) => [port, data.id])).toEqual([['left', 'left'], ['right', 'right'], ['other', 'b']])
+  expect(projection.graph.find(op => op.id === 'z-split')?.outputs.map(output => output.port)).toEqual(['a', 'b'])
 })

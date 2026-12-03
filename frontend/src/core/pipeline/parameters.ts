@@ -12,6 +12,44 @@ export interface ParameterSnapshot {
   operationParameters: Readonly<Record<string, Readonly<Record<string, unknown>>>>
 }
 
+function equalValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
+  const right = b as Record<string, unknown>
+  const left = Object.entries(a)
+  return left.length === Object.keys(right).length
+    && left.every(([key, value]) => Object.hasOwn(right, key) && equalValue(value, right[key]))
+}
+
+export function restoreParameterStore(plan: ResolvedPipeline, saved: ParameterSnapshot) {
+  const store = createParameterStore(plan)
+  const bound = new Map<string, Set<string>>()
+  for (const [id, targets] of Object.entries(plan.algorithm.parameterBindings ?? {})) {
+    const changed = targets.map(target => {
+      const { operationNodeId, parameterId } = target
+      const ids = bound.get(operationNodeId) ?? new Set<string>()
+      ids.add(parameterId)
+      bound.set(operationNodeId, ids)
+      return !equalValue(store.value(parameterId, operationNodeId), saved.operationParameters[operationNodeId]?.[parameterId])
+    })
+    // A default global value can still have been explicitly set, overriding instance defaults.
+    if (changed.some(Boolean) || !equalValue(store.value(id), saved.parameters[id])) store.set(id, saved.parameters[id])
+  }
+  for (const [id, value] of Object.entries(saved.parameters)) {
+    if (!Object.hasOwn(plan.algorithm.parameterBindings ?? {}, id)) store.set(id, value)
+  }
+  for (const [operationId, values] of Object.entries(saved.operationParameters)) {
+    for (const [id, value] of Object.entries(values)) {
+      if (!bound.get(operationId)?.has(id)) store.set(id, value, operationId)
+    }
+  }
+  const snapshot = store.snapshot()
+  if (!equalValue(snapshot.parameters, saved.parameters) || !equalValue(snapshot.operationParameters, saved.operationParameters)) {
+    throw new Error('历史参数与当前流程不兼容')
+  }
+  return { store, snapshot }
+}
+
 export function createParameterStore(plan: ResolvedPipeline) {
   const globals = new Map((plan.algorithm.parameters ?? []).map(spec => [spec.id, spec]))
   const overrides = new Map<string, unknown>()
@@ -100,7 +138,12 @@ export function createParameterStore(plan: ResolvedPipeline) {
     return { parameters: Object.freeze(structuredClone(parameters)), operationParameters: Object.freeze(operationParameters) }
   }
 
-  return { fields, value, set, values, snapshot }
+  function reset() {
+    overrides.clear()
+    operationEdits.clear()
+  }
+
+  return { fields, value, set, values, snapshot, reset }
 }
 
 export function formatTemplate(source: string, parameters: Readonly<Record<string, unknown>>) {

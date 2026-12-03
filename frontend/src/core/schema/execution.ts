@@ -7,7 +7,7 @@ export interface ExecutionSpec {
   options?: Readonly<Record<string, unknown>>
 }
 
-export type ExecutionStatus = 'running' | 'succeeded' | 'failed' | 'cancelled'
+export type ExecutionStatus = 'running' | 'partial' | 'succeeded' | 'failed' | 'cancelled'
 
 export type OperationState =
   | { status: 'pending' | 'running' | 'succeeded' | 'cancelled' }

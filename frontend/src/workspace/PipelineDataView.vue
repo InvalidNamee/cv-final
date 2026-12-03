@@ -13,6 +13,7 @@ const props = defineProps<{
   provenance?: string
   showProvenance?: boolean
   empty?: string
+  compact?: boolean
 }>()
 const selected = ref<string>()
 watch(() => props.node, () => { selected.value = undefined })
@@ -26,7 +27,7 @@ const bindings = computed(() => config.value?.bindings
 
 <template>
   <div v-if="renderer && config" class="data-view">
-    <label v-if="node.renderers.length > 1" class="small muted">
+    <label v-if="!compact && node.renderers.length > 1" class="small muted">
       显示方式
       <select :value="config.rendererId" @change="selected = ($event.target as HTMLSelectElement).value">
         <option v-for="option in node.renderers" :key="option.rendererId" :value="option.rendererId">
@@ -37,6 +38,7 @@ const bindings = computed(() => config.value?.bindings
     <component :is="renderer.component" :label="config.label ?? node.label" :config="config"
       :bindings="bindings" :store="store" :empty="empty" :provenance="provenance ?? (showProvenance && config.source === 'actual' ? '实际产物' : undefined)" />
   </div>
+  <p v-else class="small muted">{{ empty ?? (refs[node.id] ? '数据已就绪' : '运行后查看') }}</p>
 </template>
 
 <style scoped>

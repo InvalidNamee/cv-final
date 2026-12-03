@@ -29,6 +29,7 @@ export interface SavedRun extends Pick<ExecutionRun, 'id' | 'algorithmId' | 'alg
   | 'sampleName' | 'parameters' | 'operationParameters' | 'executorId' | 'executorLabel' | 'createdAt' | 'finishedAt' | 'error'> {
   status: ExecutionStatus | 'interrupted'
   tabId: string
+  categoryId?: string
   inputs: readonly DataNode[]
   outputs: readonly DataNode[]
   inputArtifacts: SavedOutputs
@@ -69,7 +70,7 @@ function holdRun(id: string) {
 }
 type Entries = [string, unknown][]
 
-export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCodec, onIssue: () => void, onUpdate?: () => void) {
+export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCodec, onIssue: () => void, onUpdate?: () => void, categoryId?: string) {
   const unsaved = new Map<string, SavedRun>()
   const key = (id: string) => 'history:' + id
 
@@ -84,7 +85,7 @@ export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCo
     const locks = await globalThis.navigator?.locks?.query()?.catch(() => undefined)
     const activeElsewhere = new Set(locks?.held?.map(lock => lock.name))
     return [...persisted.values()].filter(run => run.algorithmId === algorithmId)
-      .map((run): SavedRun => run.status === 'running' && run.tabId === tabId
+      .map((run): SavedRun => run.status === 'running' && (locks !== undefined || run.tabId === tabId)
           && !activeRuns.has(run.id) && !activeElsewhere.has(lockName(run.id))
         ? { ...run, status: 'interrupted' } : run)
       .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))
@@ -95,14 +96,14 @@ export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCo
       executorId, executorLabel, createdAt } = run
     let record: SavedRun = {
       id, algorithmId, algorithmVersion, sampleId, sampleName, parameters, operationParameters, executorId, executorLabel,
-      createdAt, tabId, status: 'running', steps: [], inputArtifacts: {},
+      createdAt, tabId, categoryId, status: 'running', steps: [], inputArtifacts: {},
       parameterLabels: Object.fromEntries(plan.algorithm.parameters?.map(spec => [spec.id, spec.label]) ?? []),
       operationLabels: Object.fromEntries([...plan.operations].map(([id, { node, definition }]) =>
         [id, node.label ?? definition.label])),
       inputs: plan.algorithm.pipeline.inputNodeIds.map(node => plan.data.get(node)!),
       outputs: plan.algorithm.pipeline.outputNodeIds.map(node => plan.data.get(node)!),
     }
-    const cacheWrites: Entries = []
+    const cacheWrites = new Map<string, SavedOutputs>()
     activeRuns.add(id)
     const lease = holdRun(id)
 
@@ -123,7 +124,16 @@ export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCo
       }
     }
 
+    function close() {
+      activeRuns.delete(id)
+      lease.release()
+    }
+
     return {
+      close,
+      async checkpoint(outcome: ExecutionRun, signal: AbortSignal) {
+        await persist({ ...record, status: 'partial', error: outcome.error, finishedAt: outcome.finishedAt }, [], signal)
+      },
       async begin(input: RunInput, store: DataStore) {
         await lease.ready
         try {
@@ -139,13 +149,13 @@ export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCo
         }
       },
       async startStep(operationId: string, label: string, views: readonly DataNode[]) {
-        await persist({ ...record, steps: [...record.steps, {
+        await persist({ ...record, status: 'running', steps: [...record.steps, {
           operationId, label, views, startedAt: performance.now(), status: 'running', artifacts: {},
         }] })
       },
       async readCache(cacheKey: string, outputs: ReadonlyMap<string, DataNode>) {
         try {
-          return await readCachedOutputs(database, cacheKey, outputs, codec.decode)
+          return await readCachedOutputs(database, cacheKey, outputs, codec.decode, cacheWrites.get(cacheKey))
         } catch {
           onIssue()
           return undefined
@@ -177,7 +187,7 @@ export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCo
           unsaved.set(id, record)
         }
         signal.throwIfAborted()
-        if (saved && complete && cacheKey && !hit && Object.keys(ids).length === views.size) cacheWrites.push([cacheKey, ids])
+        if (saved && complete && cacheKey && !hit && Object.keys(ids).length === views.size) cacheWrites.set(cacheKey, ids)
       },
       async finish(outcome: ExecutionRun, signal: AbortSignal) {
         try {
@@ -190,15 +200,14 @@ export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCo
           }
           const finished = { ...record, status: outcome.status, steps, finishedAt: outcome.finishedAt, error: outcome.error }
           if (finished.status === 'succeeded' && !signal.aborted) {
-            if (!await persist(finished, cacheWrites, signal) && signal.aborted) {
+            if (!await persist(finished, [...cacheWrites], signal) && signal.aborted) {
               await persist({ ...finished, status: 'cancelled' })
             }
           } else {
             await persist(signal.aborted ? { ...finished, status: 'cancelled' } : finished)
           }
         } finally {
-          activeRuns.delete(id)
-          lease.release()
+          close()
         }
       },
     }

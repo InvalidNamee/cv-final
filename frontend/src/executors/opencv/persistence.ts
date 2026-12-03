@@ -21,6 +21,7 @@ export async function decodeExperimentArtifact(artifact: StoredArtifact): Promis
   const { rows, cols, type, bytes } = artifact
   const { cv } = await loadOpenCv()
   const pixelSize = schema.dtype === 'float32' && type === cv.CV_32F ? 4
+    : schema.dtype === 'int16' && type === cv.CV_16S ? 2
     : schema.dtype === 'uint8' && type === cv.CV_8U ? 1 : 0
   if (!pixelSize || !Number.isSafeInteger(rows) || !Number.isSafeInteger(cols)
       || rows < 1 || cols < 1 || !(bytes instanceof Uint8Array) || bytes.length !== rows * cols * pixelSize) {

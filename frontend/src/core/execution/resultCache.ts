@@ -12,7 +12,7 @@ function normalize(value: unknown): KeyValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number' && Number.isFinite(value) && !Object.is(value, -0)) return value
   if (Array.isArray(value)) return Array.from(value, normalize)
-  if (typeof value === 'object' && value && Object.getPrototypeOf(value) === Object.prototype) {
+  if (typeof value === 'object' && value && [Object.prototype, null].includes(Object.getPrototypeOf(value))) {
     return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => [key, normalize(item)]))
   }
   throw new Error('参数或输入无法生成缓存键')
@@ -45,8 +45,9 @@ export async function readCachedOutputs(
   key: string,
   expected: ReadonlyMap<string, DataNode>,
   decode: ArtifactDecoder,
+  staged?: SavedOutputs,
 ) {
-  const ids = await database.read<SavedOutputs>(key)
+  const ids = staged ?? await database.read<SavedOutputs>(key)
   if (!ids || typeof ids !== 'object') return
   const outputs: Record<string, RuntimeValue> = Object.create(null)
   try {

@@ -1,7 +1,7 @@
 import type { Algorithm, DataNode, Edge, Stage, StageStep } from '../../core/schema/pipeline'
 import type { DataSchema } from '../../core/schema/data'
 import type { Category } from '../../core/schema/sample'
-import { angle, binary, edgeThresholds, gradient, gray, rgba } from '../../operations/opencv/definitions'
+import { angle, binary, classifiedEdges, edgeThresholds, gradient, gray, rgba, signedGradient, squaredGradient } from '../../operations/opencv/definitions'
 
 const sampleContract = {
   inputs: [{ name: 'image', schema: rgba, required: true, minCount: 1, maxCount: 1 }],
@@ -10,21 +10,23 @@ const sampleContract = {
 
 export const CANNY_NODES = {
   original: 'original', gray: 'gray', smooth: 'smooth',
-  gx: 'gradient-x', gy: 'gradient-y', magnitude: 'magnitude', angle: 'angle', edges: 'edges',
+  gx: 'gradient-x', gy: 'gradient-y', magnitude: 'magnitude', angle: 'angle',
+  squared: 'squared', thinned: 'thinned', classes: 'classes', edges: 'edges',
 } as const
 
 const nodes = CANNY_NODES
-const gradients = [nodes.gx, nodes.gy, nodes.magnitude, nodes.angle]
-const input = (data: string, op: string): Edge => ({ id: data + ':' + op, from: { nodeId: data }, to: { nodeId: op, portId: 'input' } })
+const gradients = [nodes.gx, nodes.gy]
+const polar = [nodes.magnitude, nodes.angle, nodes.squared]
+const input = (data: string, op: string, portId = 'input'): Edge => ({ id: data + ':' + op, from: { nodeId: data }, to: { nodeId: op, portId } })
 const output = (op: string, data: string): Edge => ({ id: op + ':' + data, from: { nodeId: op, portId: data }, to: { nodeId: data } })
 
-function imageNode(id: string, label: string, schema: DataSchema, note?: string, unit?: string): DataNode {
+function imageNode(id: string, label: string, schema: DataSchema, note?: string, unit?: string, options?: Readonly<Record<string, unknown>>): DataNode {
   return {
     id, label, schema, defaultRenderer: 'image',
     renderers: [{
       rendererId: 'image', bindings: { image: id },
-      source: note ? 'teaching-preview' : 'actual', note, unit,
-      options: unit === '°' ? { scale: 255 / 360 } : undefined,
+      source: 'actual', note, unit,
+      options: options ?? (unit === '°' ? { scale: 255 / 360 } : undefined),
     }],
   }
 }
@@ -42,11 +44,11 @@ function stage(
 export const canny: Algorithm = {
   id: 'canny',
   name: 'Canny 边缘检测',
-  version: '1.0.0',
+  version: '2.0.0',
   presentation: {
     runLabel: '运行 Canny', parameterHeading: 'Canny 阈值',
     parameterHint: '阈值须为整数，且 0 ≤ 低阈值 < 高阈值 ≤ 255',
-    flowLabel: 'Canny 流程', comparisonLabel: '原图与边缘图', teachingPreviewLabel: '梯度教学预览',
+    flowLabel: 'Canny 流程', comparisonLabel: '原图与边缘图',
   },
   description: '在浏览器内对图像或选定视频帧进行边缘检测。',
   tags: ['edge-detection'],
@@ -55,8 +57,8 @@ export const canny: Algorithm = {
   defaultSampleIds: ['canny-shapes'],
   parameters: edgeThresholds,
   parameterBindings: {
-    low: [{ operationNodeId: 'detect-edges', parameterId: 'low' }],
-    high: [{ operationNodeId: 'detect-edges', parameterId: 'high' }],
+    low: [{ operationNodeId: 'classify-edges', parameterId: 'low' }],
+    high: [{ operationNodeId: 'classify-edges', parameterId: 'high' }],
   },
   pipeline: {
     id: 'canny-edge-pipeline', inputNodeIds: [nodes.original], outputNodeIds: [nodes.edges],
@@ -64,45 +66,49 @@ export const canny: Algorithm = {
       imageNode(nodes.original, '原图', rgba),
       imageNode(nodes.gray, '灰度图', gray),
       imageNode(nodes.smooth, '平滑图', gray),
-      imageNode(nodes.gx, '横向梯度', gradient, '取绝对值，超过 255 的值以白色显示。'),
-      imageNode(nodes.gy, '纵向梯度', gradient, '取绝对值，超过 255 的值以白色显示。'),
+      imageNode(nodes.gx, '横向梯度', signedGradient, '取绝对值，超过 255 的值以白色显示。'),
+      imageNode(nodes.gy, '纵向梯度', signedGradient, '取绝对值，超过 255 的值以白色显示。'),
       imageNode(nodes.magnitude, '梯度幅值', gradient, '幅值超过 255 的位置以白色显示。'),
       imageNode(nodes.angle, '梯度方向', angle, '由暗至亮对应 0°–360°，平坦区域的方向无实际含义。', '°'),
+      { id: nodes.squared, label: '平方幅值', schema: squaredGradient, renderers: [] },
+      imageNode(nodes.thinned, '细化图', squaredGradient, '按幅值显示候选边缘。', undefined, { sqrt: true }),
+      imageNode(nodes.classes, '强弱边缘图', classifiedEdges, '白：强边缘，灰：弱边缘，黑：背景。'),
       imageNode(nodes.edges, '边缘图', binary),
     ],
     operationNodes: [
       { id: 'to-gray', operationId: 'grayscale' },
       { id: 'smooth-image', operationId: 'gaussian', parameterOverrides: { kernel: 5 }, editableParameters: [] },
-      { id: 'preview-gradient', operationId: 'sobel' },
-      { id: 'detect-edges', operationId: 'canny' },
+      { id: 'sobel-gradient', operationId: 'sobel' },
+      { id: 'gradient-polar', operationId: 'gradient-polar' },
+      { id: 'thin-edges', operationId: 'nonmax' },
+      { id: 'classify-edges', operationId: 'edge-threshold' },
+      { id: 'link-edges', operationId: 'edge-hysteresis' },
     ],
     edges: [
       input(nodes.original, 'to-gray'), output('to-gray', nodes.gray),
       input(nodes.gray, 'smooth-image'), output('smooth-image', nodes.smooth),
-      input(nodes.smooth, 'preview-gradient'),
-      ...gradients.map(id => output('preview-gradient', id)),
-      input(nodes.smooth, 'detect-edges'), output('detect-edges', nodes.edges),
+      input(nodes.smooth, 'sobel-gradient'),
+      ...gradients.map(id => output('sobel-gradient', id)),
+      ...gradients.map(id => input(id, 'gradient-polar', id)),
+      ...polar.map(id => output('gradient-polar', id)),
+      ...gradients.map(id => input(id, 'thin-edges', id)),
+      input(nodes.squared, 'thin-edges', 'squared'), output('thin-edges', nodes.thinned),
+      input(nodes.thinned, 'classify-edges', 'thinned'), output('classify-edges', nodes.classes),
+      input(nodes.classes, 'link-edges', 'classes'), output('link-edges', nodes.edges),
     ],
     stages: [
       stage('preprocess', '预处理', [nodes.original], [nodes.smooth], [
-        { id: 'original', label: '原图', dataNodeIds: [nodes.original] },
         { id: 'grayscale', label: '灰度化', operationNodeId: 'to-gray', dataNodeIds: [nodes.gray] },
         { id: 'gaussian', label: '高斯平滑', operationNodeId: 'smooth-image', dataNodeIds: [nodes.smooth] },
       ]),
-      stage('gradient', '梯度预览', [nodes.smooth], gradients, [
-        { id: 'sobel', label: 'Sobel 梯度', operationNodeId: 'preview-gradient', dataNodeIds: gradients },
+      stage('gradient', '梯度计算', [nodes.smooth], [...gradients, ...polar], [
+        { id: 'sobel', label: 'Sobel 梯度', operationNodeId: 'sobel-gradient', dataNodeIds: gradients },
+        { id: 'polar', label: '梯度幅值与方向', operationNodeId: 'gradient-polar', dataNodeIds: polar },
       ]),
-      stage('canny', '边缘检测', [nodes.smooth], [nodes.edges], [
-        { id: 'suppress', label: '非极大值抑制', explainer: { explainerId: 'suppress', bindings: {} }, presentation: {
-          description: '沿梯度方向比较两侧幅值，只保留局部峰值，把宽轮廓压细。',
-        } },
-        { id: 'threshold', label: '双阈值分类', explainer: { explainerId: 'threshold', bindings: {} }, presentation: {
-          description: '高于高阈值的是强边缘，高于低阈值但未超过高阈值的是弱边缘，其余是背景。',
-        } },
-        { id: 'hysteresis', label: '滞后连接', explainer: { explainerId: 'hysteresis', bindings: {} }, presentation: {
-          description: '沿相邻像素从强边缘出发，保留能连到强边缘的弱边缘，丢弃孤立的弱边缘。',
-        } },
-        { id: 'edges', label: '边缘图', operationNodeId: 'detect-edges', dataNodeIds: [nodes.edges] },
+      stage('canny', '边缘检测', [...gradients, nodes.squared], [nodes.edges], [
+        { id: 'suppress', label: '非极大值抑制', operationNodeId: 'thin-edges', dataNodeIds: [nodes.thinned], explainer: { explainerId: 'suppress', bindings: {} } },
+        { id: 'threshold', label: '双阈值分类', operationNodeId: 'classify-edges', dataNodeIds: [nodes.classes], explainer: { explainerId: 'threshold', bindings: {} } },
+        { id: 'hysteresis', label: '滞后连接', operationNodeId: 'link-edges', dataNodeIds: [nodes.edges], explainer: { explainerId: 'hysteresis', bindings: {} } },
       ]),
     ],
   },
