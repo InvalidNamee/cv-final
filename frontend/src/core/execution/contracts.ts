@@ -20,6 +20,7 @@ export interface OperationCall {
 
 export interface OperationImplementation {
   spec: ExecutionSpec
+  cacheable?: boolean
   invoke(call: OperationCall): Promise<Readonly<Record<string, RuntimeValue>>> | Readonly<Record<string, RuntimeValue>>
 }
 

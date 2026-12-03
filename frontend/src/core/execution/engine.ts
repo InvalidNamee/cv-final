@@ -5,6 +5,8 @@ import type { ParameterSnapshot } from '../pipeline/parameters'
 import type { DataRef } from '../schema/data'
 import type { ExecutionRun } from '../schema/execution'
 import type { RunInput, RuntimeValue } from './contracts'
+import { resultKey } from './resultCache'
+import type { RunTracking } from './runJournal'
 
 interface ExecutionContext {
   registry: RuntimeRegistry
@@ -13,6 +15,7 @@ interface ExecutionContext {
   input: RunInput
   run: ExecutionRun
   signal: AbortSignal
+  tracking?: RunTracking
 }
 
 export function startRun(
@@ -27,7 +30,7 @@ export function startRun(
   }
 }
 
-export async function executePipeline({ registry, store, plan, input, run, signal }: ExecutionContext): Promise<ExecutionRun> {
+export async function executePipeline({ registry, store, plan, input, run, signal, tracking }: ExecutionContext): Promise<ExecutionRun> {
   let releaseInput: (() => void) | undefined
   let activeOperation: string | undefined
   try {
@@ -36,12 +39,18 @@ export async function executePipeline({ registry, store, plan, input, run, signa
     const available = new Map([...bindSample(plan.algorithm, input.sample, registry.sampleConstraints)]
       .map(([id, resource]) => [id, resource.dataRef]))
     run.inputBindings = Object.fromEntries(available)
+    const initialIds = tracking ? await tracking.begin(input, store) : {}
+    const identities = new Map(Object.entries(initialIds))
 
     for (const operation of plan.sequence) {
       signal.throwIfAborted()
       const id = operation.node.id
       activeOperation = id
       run.operationStates[id] = { status: 'running' }
+      if (tracking) {
+        await tracking.startStep(id, operation.node.label ?? operation.definition.label, [...operation.outputs.values()])
+        signal.throwIfAborted()
+      }
       const implementation = registry.implementation(operation.implementation)
       if (!implementation) throw new Error('操作 ' + id + ' 的执行实现不可用')
 
@@ -52,9 +61,16 @@ export async function executePipeline({ registry, store, plan, input, run, signa
         if (ref) inputs.set(port.id, ref)
         else if (port.required !== false) throw new Error('操作 ' + id + ' 缺少输入端口 ' + port.id)
       }
-      const returned = await implementation.invoke({
+      const params = run.operationParameters[id]
+      const inputIds = Object.fromEntries([...operation.inputs].filter(([, node]) => available.has(node.id))
+        .map(([port, node]) => [port, identities.get(node.id)]))
+      const cacheKey = tracking && Object.values(inputIds).every(value => value !== undefined)
+        ? resultKey(operation, implementation, run.executorId, inputIds as Record<string, string>, params) : undefined
+      const hit = cacheKey && tracking ? await tracking.readCache(cacheKey, operation.outputs) : undefined
+      if (!hit) signal.throwIfAborted()
+      const returned = hit?.outputs ?? await implementation.invoke({
         inputs: Object.fromEntries(inputs), outputs: operation.outputs,
-        parameters: run.operationParameters[id], read: store.read, signal,
+        parameters: params, read: store.read, signal,
       })
 
       const borrowed = new Set([...inputs.values()].map(store.read))
@@ -82,17 +98,24 @@ export async function executePipeline({ registry, store, plan, input, run, signa
           accepted.set(portId, output)
           used.add(output)
         }
+        const artifactIds: Record<string, string> = Object.create(null)
         for (const [portId, node] of operation.outputs) {
           const output = accepted.get(portId)
           if (!output) continue
           const dataRef = store.put(run.id, output)
           unowned.delete(output)
           available.set(node.id, dataRef)
+          if (tracking) {
+            const artifactId = hit?.ids[portId] ?? crypto.randomUUID()
+            artifactIds[portId] = artifactId
+            identities.set(node.id, artifactId)
+          }
           run.dataInstances[node.id] = {
             id: dataRef.id, nodeId: node.id, runId: run.id,
             schema: output.schema, dataRef, metadata: output.metadata ?? {},
           }
         }
+        if (tracking) await tracking.saveStep(operation.outputs, Object.fromEntries(accepted), artifactIds, !!hit, cacheKey, signal)
       } finally {
         for (const output of unowned) output.dispose?.()
       }

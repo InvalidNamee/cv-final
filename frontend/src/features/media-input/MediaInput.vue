@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import FileUpload, { type FileUploadSelectEvent } from 'primevue/fileupload'
 import Message from 'primevue/message'
@@ -11,7 +11,7 @@ export interface MediaSelection {
   metadata?: Readonly<Record<string, unknown>>
 }
 
-const props = defineProps<{ playerTarget?: string; preferredSampleIds?: readonly string[] }>()
+const props = defineProps<{ playerTarget?: string; preferredSampleIds?: readonly string[]; selectedLabel?: string; selectionReset?: number }>()
 const samples = computed(() => {
   const preferred = new Set(props.preferredSampleIds)
   return [...SAMPLES.filter(sample => preferred.has(sample.id)), ...SAMPLES.filter(sample => !preferred.has(sample.id))]
@@ -36,6 +36,13 @@ function closeVideo() {
   frameReady.value = false
   currentTime.value = 0
 }
+
+watch(() => props.selectionReset, () => {
+  revision++
+  closeVideo()
+  currentName.value = ''
+  error.value = ''
+})
 
 function beginSelection() {
   closeVideo()
@@ -140,7 +147,7 @@ onBeforeUnmount(() => {
     <FileUpload ref="uploader" mode="basic" choose-label="打开文件" :auto="false" custom-upload
       :pt="{ input: { accept: 'image/jpeg,image/png,video/mp4' } }" @select="openFile">
       <template #filelabel>
-        <span class="file-state" :class="{ placeholder: !currentName }">{{ currentName || '未选择文件' }}</span>
+        <span class="file-state" :class="{ placeholder: !(currentName || selectedLabel) }">{{ currentName || selectedLabel || '未选择文件' }}</span>
       </template>
     </FileUpload>
     <div class="sample-row">

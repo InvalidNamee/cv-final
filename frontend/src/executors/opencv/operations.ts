@@ -37,6 +37,7 @@ function adapter(implementationId: string, compute: Compute) {
   if (!definition) throw new Error('未定义 OpenCV 操作 ' + implementationId)
   return {
     spec: openCvSpec(implementationId),
+    cacheable: true,
     async invoke(call: OperationCall) {
       const { cv } = await loadOpenCv()
       call.signal.throwIfAborted()

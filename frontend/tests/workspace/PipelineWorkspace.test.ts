@@ -227,3 +227,72 @@ test('以当前素材展示梯度教学预览，原理网格和代码可以独�
   expect(wrapper.get('.step-detail code').text()).toBe('cv.Canny(smooth, edges, 85, 150, 3, true)')
   wrapper.unmount()
 })
+
+test('立即和防抖策略只提交有效参数，并等待未提交的手动修改', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const invoke = vi.fn(outputBlobs)
+  const algorithm = {
+    ...canny,
+    parameters: canny.parameters?.map(spec => ({ ...spec, updatePolicy: spec.id === 'low' ? 'debounce' as const : 'manual' as const })),
+  }
+  const { wrapper, button, select, setLow } = setup(testCannyRegistry(algorithm, invoke))
+  try {
+    await select()
+    await setLow(60)
+    await setLow(70)
+    await vi.advanceTimersByTimeAsync(299)
+    expect(invoke).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(invoke).toHaveBeenCalledTimes(4)
+    expect(invoke.mock.calls.filter(([call]) => call.outputs.has('edges')).at(-1)?.[0].parameters.low).toBe(70)
+
+    await setLow(160)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(invoke).toHaveBeenCalledTimes(4)
+    wrapper.findAllComponents(InputNumber)[1].vm.$emit('update:modelValue', 200)
+    await setLow(80)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(invoke).toHaveBeenCalledTimes(4)
+    await button('运行 Canny').trigger('click')
+    await flushPromises()
+    expect(invoke.mock.calls.filter(([call]) => call.outputs.has('edges')).at(-1)?.[0].parameters).toMatchObject({ low: 80, high: 200 })
+
+    await setLow(90)
+    await select('另一素材')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(invoke).toHaveBeenCalledTimes(8)
+    await setLow(95)
+    await button('运行 Canny').trigger('click')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(invoke).toHaveBeenCalledTimes(12)
+    expect(invoke.mock.calls.filter(([call]) => call.outputs.has('edges')).at(-1)?.[0].parameters.low).toBe(95)
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})
+
+test('立即更新替换在飞运行，较早的结果无法发布', async () => {
+  let finish!: (outputs: ReturnType<typeof outputBlobs>) => void
+  let delayedCall!: OperationCall
+  const invoke = vi.fn<import('../../src/core/execution/contracts').OperationImplementation['invoke']>(outputBlobs).mockImplementationOnce(call => {
+    delayedCall = call
+    return new Promise(resolve => { finish = resolve })
+  })
+  const algorithm = {
+    ...canny,
+    parameters: canny.parameters?.map(spec => ({ ...spec, updatePolicy: 'immediate' as const })),
+  }
+  const { wrapper, select, setLow } = setup(testCannyRegistry(algorithm, invoke))
+  await select()
+  await setLow(60)
+  expect(invoke).toHaveBeenCalledOnce()
+  await setLow(70)
+  await flushPromises()
+  expect(delayedCall.signal.aborted).toBe(true)
+  finish(outputBlobs(delayedCall))
+  await flushPromises()
+  expect(wrapper.get('.result-info').text()).toMatch(/低阈值\s+70/)
+  expect(invoke).toHaveBeenCalledTimes(5)
+  wrapper.unmount()
+})
