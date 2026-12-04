@@ -2,17 +2,12 @@ import type { DataSchema } from '../../core/schema/data'
 import type { OperationDefinition, ParameterSpec, Port } from '../../core/schema/pipeline'
 import type { OperationPresentation } from '../../core/schema/presentation'
 import { openCvSpec } from '../../executors/opencv/spec'
+import { basicOperations } from './basic'
+import { featureOperations } from './features'
+import { angle, binary, classifiedEdges, cornerOverlay, gradient, gray, rgba, signedGradient, squaredGradient } from './schemas'
 import { componentSchema, gaussianSize, kernelSchema, responseSchema, teachingOperations } from './teaching'
 
-export const rgba = { type: 'image', shape: ['H', 'W', 4], dtype: 'uint8', layout: 'RGBA' } as const
-export const gray = { type: 'image', shape: ['H', 'W'], dtype: 'uint8', layout: 'gray' } as const
-export const cornerOverlay = { type: 'image', shape: ['H', 'W', 3], dtype: 'uint8', layout: 'RGB' } as const
-export const binary = { ...gray, layout: 'binary' } as const
-export const gradient = { type: 'gradient', shape: ['H', 'W'], dtype: 'float32', layout: 'scalar' } as const
-export const angle = { ...gradient, layout: 'angle', metadata: { unit: '°' } } as const
-export const signedGradient = { ...gradient, dtype: 'int16' } as const
-export const squaredGradient = { ...gradient, layout: 'squared' } as const
-export const classifiedEdges = { ...gray, layout: 'edge-class' } as const
+export { angle, binary, classifiedEdges, cornerOverlay, gradient, gray, rgba, signedGradient, squaredGradient } from './schemas'
 const integer = { integer: true, min: 0, max: 255 }
 export const edgeThresholdOrder = [{ type: 'less-than', arguments: { lower: 'low', upper: 'high' } }] as const
 export const edgeThresholds = [
@@ -102,5 +97,7 @@ export const openCvOperations: readonly OperationDefinition[] = [
       codeTemplates: code('八连通分量', 'cv.connectedComponents(candidates, labels, 8, cv.CV_32S)'),
     },
   },
+  ...basicOperations,
+  ...featureOperations,
   ...teachingOperations(gray, cornerOverlay),
 ]

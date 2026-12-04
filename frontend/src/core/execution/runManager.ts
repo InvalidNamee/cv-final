@@ -6,6 +6,7 @@ import type { ExecutionRun } from '../schema/execution'
 import type { RunInput } from './contracts'
 import { executePipeline, startRun, type StepState } from './engine'
 import type { RunJournal, RunTracking } from './runJournal'
+import { ClearedExperiment } from '../data/experimentCache'
 
 interface ManagedRun {
   run: ExecutionRun
@@ -110,8 +111,15 @@ export function createRunManager(
     onChange({ ...run })
     const outcome = await executePipeline({ registry, store, plan, input, run, signal: controller.signal, tracking, state, operationId })
     if (tracking) {
-      if (outcome.status === 'partial' && !controller.signal.aborted) await tracking.checkpoint(outcome, controller.signal)
-      if (outcome.status !== 'partial' || controller.signal.aborted) await tracking.finish(outcome, controller.signal)
+      try {
+        if (outcome.status === 'partial' && !controller.signal.aborted) await tracking.checkpoint(outcome, controller.signal)
+        if (outcome.status !== 'partial' || controller.signal.aborted) await tracking.finish(outcome, controller.signal)
+      } catch (error) {
+        if (!(error instanceof ClearedExperiment)) throw error
+        controller.abort()
+        outcome.status = 'cancelled'
+        outcome.dataInstances = {}
+      }
     }
     entry.settled = true
     if (controller.signal.aborted && (outcome.status === 'succeeded' || outcome.status === 'partial')) {

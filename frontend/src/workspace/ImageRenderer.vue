@@ -29,6 +29,12 @@ function imageLoaded(event: Event) {
   const image = event.currentTarget as HTMLImageElement
   dimensions.value = { width: image.naturalWidth, height: image.naturalHeight }
 }
+function imageFailed(event: Event) {
+  if ((event.currentTarget as HTMLImageElement).getAttribute('src') !== url.value) return
+  url.value = undefined
+  dimensions.value = undefined
+  error.value = '无法显示节点预览'
+}
 const url = ref<string>()
 const error = ref('')
 watch([() => props.bindings.image, () => props.config], ([source, config], _, onCleanup) => {
@@ -54,7 +60,7 @@ watch([() => props.bindings.image, () => props.config], ([source, config], _, on
   <figure class="preview">
     <figcaption>{{ label }} <small v-if="url && provenance" class="muted">{{ provenance }}</small></figcaption>
     <div class="preview-image">
-      <img v-if="url" :src="url" :alt="label" @load="imageLoaded" @click="selectPixel" />
+      <img v-if="url" :src="url" :alt="label" @load="imageLoaded" @error="imageFailed" @click="selectPixel" />
       <span v-else class="muted small">{{ error || empty || '运行后查看' }}</span>
       <svg v-if="!compact && dimensions?.width && dimensions.height && selection.pixel"
         class="pixel-marker" :viewBox="'0 0 ' + dimensions.width + ' ' + dimensions.height" aria-hidden="true">

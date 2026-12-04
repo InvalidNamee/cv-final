@@ -101,16 +101,16 @@ onUnmounted(() => {
     <article ref="documentBody" class="document">
       <section id="overview">
         <h2>项目概览</h2>
-        <p>《计算机视觉》课程实验项目。当前可通过 Canny Demo 对照原图与边缘图，逐步查看边缘检测原理。</p>
+        <p>《计算机视觉》课程实验项目。当前可在经典实验、基础图像处理、特征提取与表示三个工作台中运行算法，并逐步查看实际产物与原理。</p>
       </section>
       <section id="workflow">
         <h2>运行原理</h2>
         <ol class="workflow">
           <li>选择图像或暂停的视频帧</li>
-          <li>转换为灰度并平滑，减少细碎噪声</li>
-          <li>在浏览器内运行 Canny，查看边缘与各步骤说明</li>
+          <li>选择实验并调整当前方法适用的参数</li>
+          <li>在浏览器内运行，查看实际产物和逐步说明</li>
         </ol>
-        <p class="muted">Canny Demo 由浏览器使用 OpenCV.js 在本机 CPU 上计算。</p>
+        <p class="muted">各实验由浏览器使用 OpenCV.js 在本机 CPU 上计算。</p>
       </section>
       <section id="experiments">
         <h2>现有实验</h2>
@@ -127,6 +127,10 @@ onUnmounted(() => {
             </tbody>
           </table>
         </div>
+        <p class="small muted">
+          本期未接入 LBP、HOG、SIFT、denseSIFT、SURF、Haar-like 和 Fisher Vector；传统学习与降维（SVM、PCA/LDA/ICA 等）本期未实现：
+          <RouterLink to="/experiments/traditional">查看占位说明</RouterLink>。
+        </p>
       </section>
       <section id="source">
         <h2>源代码</h2>

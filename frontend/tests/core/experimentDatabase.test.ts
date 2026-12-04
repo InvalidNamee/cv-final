@@ -33,3 +33,23 @@ test('事务中途失败会撤回已经安排的写入', async () => {
   expect(await database.read('artifact:missing')).toBeUndefined()
   await database.close()
 })
+
+test('带键枚举精确区分前缀，混合写删可重复且整体回滚', async () => {
+  const database = createExperimentDatabase('atomic:' + crypto.randomUUID())
+  await database.write([['cache:A:one', 1], ['cache:AB:one', 2], ['cache:A:two', 3]])
+  expect(await database.entries('cache:A:')).toEqual([['cache:A:one', 1], ['cache:A:two', 3]])
+  await database.mutate([['cache:A:three', 4]], ['cache:A:one', 'cache:A:one', 'missing'])
+  expect(await database.read('cache:A:one')).toBeUndefined()
+  expect(await database.read('cache:AB:one')).toBe(2)
+  await expect(database.mutate([['broken', () => {}]], ['cache:A:two'])).rejects.toThrow()
+  expect(await database.read('cache:A:two')).toBe(3)
+  const controller = new AbortController()
+  await expect(database.atomic(records => {
+    records.delete('cache:A:two')
+    records.put(5, 'late')
+    controller.abort(new Error('测试中止'))
+  }, controller.signal)).rejects.toThrow('测试中止')
+  expect(await database.read('late')).toBeUndefined()
+  expect(await database.read('cache:A:two')).toBe(3)
+  await database.close()
+})

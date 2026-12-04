@@ -60,12 +60,19 @@ test('首页说明使用步骤，实验卡片列出方法与入口', async () =>
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })))
   const { wrapper } = await mountShell()
   const steps = wrapper.findAll('.steps h3').map(item => item.text())
-  expect(steps).toEqual(['选择素材', '调整 Canny 阈值', '对照结果'])
+  expect(steps).toEqual(['选择素材', '选择实验并调整参数', '对照结果'])
 
-  const card = wrapper.get('.experiment')
-  expect(card.get('h3').text()).toBe('经典实验')
+  const cards = wrapper.findAll('.experiment')
+  expect(cards.map(card => card.get('h3').text())).toEqual(['经典实验', '基础图像处理', '特征提取与表示'])
+  const card = cards[0]
   expect(card.findAll('.methods li').map(item => item.text())).toEqual(['Canny 边缘检测cv.Canny'])
   expect(card.get('a.p-button').attributes('href')).toBe('/experiments/classic')
+  expect(cards[1].findAll('.methods li').map(item => item.text())).toEqual([
+    '颜色空间转换cv.cvtColor', '中值滤波cv.medianBlur', '边缘与导数响应cv.filter2D', '积分图cv.integral',
+  ])
+  expect(cards[2].findAll('.methods li').map(item => item.text())).toEqual([
+    'Harris 角点cv.cornerHarris', 'ORB 特征cv.ORB', 'Gabor 滤波器组cv.filter2D', 'K-Means 聚类cv.kmeans',
+  ])
   wrapper.unmount()
 })
 
@@ -73,7 +80,11 @@ test('关于页列出每种方法的用途和库调用', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })))
   const { wrapper } = await mountShell('/about')
   const rows = wrapper.findAll('.method-table tbody tr').map(row => row.findAll('th, td').map(cell => cell.text()))
-  expect(rows).toEqual([['Canny 边缘检测', '从图像或选定的视频帧提取边缘', 'cv.Canny']])
+  expect(rows).toContainEqual(['Canny 边缘检测', '从图像或选定的视频帧提取边缘', 'cv.Canny'])
+  expect(rows).toContainEqual(['颜色空间转换', '在灰度、RGB 和 HSV 之间转换', 'cv.cvtColor'])
+  expect(rows).toContainEqual(['Harris 角点', '按角点响应选择关键点', 'cv.cornerHarris'])
+  expect(rows).toContainEqual(['K-Means 聚类', '把特征样本归入 K 个中心', 'cv.kmeans'])
+  expect(wrapper.get('#experiments').text()).toContain('本期未接入 LBP')
   expect(wrapper.get('#workflow').text()).toContain('浏览器使用 OpenCV.js')
   const sections = wrapper.findAll('.document section[id]')
   expect(wrapper.findAll('.contents a').map(link => [link.attributes('href'), link.text()])).toEqual(
@@ -192,8 +203,8 @@ test('导航预览不改变当前页，离开与切页后跟随真实路由', as
   await wrapper.get<HTMLInputElement>('[role="switch"]').setValue(true)
   expect(document.documentElement.hasAttribute('data-reduced-motion')).toBe(true)
   await router.push('/about')
-  expect(links[2].attributes('aria-current')).toBe('page')
-  expect(line.attributes('style')).toContain('translateX(212px)')
+  expect(links[4].attributes('aria-current')).toBe('page')
+  expect(line.attributes('style')).toContain('translateX(412px)')
   await links[1].trigger('pointerenter', { pointerType: 'touch' })
   expect(links[1].attributes('data-preview')).toBeUndefined()
   localStorage.removeItem('cv-reduce-motion')

@@ -27,7 +27,7 @@ export async function decodeExperimentArtifact(artifact: StoredArtifact): Promis
     : schema.dtype === 'uint8' && schema.layout === 'RGB' && type === cv.CV_8UC3 ? 3
     : schema.dtype === 'uint8' && type === cv.CV_8U ? 1 : 0
   if (!pixelSize || !Number.isSafeInteger(rows) || !Number.isSafeInteger(cols)
-      || rows < 1 || cols < 1 || !(bytes instanceof Uint8Array) || bytes.length !== rows * cols * pixelSize) {
+      || rows < 0 || cols < 1 || !(bytes instanceof Uint8Array) || bytes.length !== rows * cols * pixelSize) {
     throw new Error('已保存的图像数据不完整')
   }
   const value = new cv.Mat(rows, cols, type)

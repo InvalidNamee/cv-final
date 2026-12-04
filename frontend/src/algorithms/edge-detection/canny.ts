@@ -56,7 +56,7 @@ export const canny: Algorithm = {
       withTrace(imageNode(nodes.gray, '灰度图', gray), 'gray', { gray: nodes.gray, original: nodes.original }),
       imageNode(nodes.smooth, '平滑图', gray),
       artifactNode(smoothWeights, '卷积核权重', kernelSchema, [
-        view('matrix', { data: smoothWeights }), view('heatmap', { data: smoothWeights }),
+        view('heatmap', { data: smoothWeights }, { gaussian: true }),
       ]),
       artifactNode(smoothResponse, '平滑累加响应', responseSchema, [
         view('convolution', { input: nodes.gray, kernel: smoothWeights, response: smoothResponse, result: nodes.smooth },

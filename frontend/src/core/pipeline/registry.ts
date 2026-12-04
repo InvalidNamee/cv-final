@@ -2,7 +2,7 @@ import type { ExecutorRegistration } from '../execution/contracts'
 import type { ExecutionSpec } from '../schema/execution'
 import type { Algorithm, OperationDefinition } from '../schema/pipeline'
 import type { RendererDefinition } from '../schema/presentation'
-import type { Category, ConstraintSpec, Sample } from '../schema/sample'
+import type { Category, ConstraintSpec, SampleMetadata } from '../schema/sample'
 import { checkSample, resolveDefinition } from './resolve'
 
 export interface RendererRegistration<View> {
@@ -18,7 +18,7 @@ export interface RegistryConfig<View> {
   renderers?: readonly RendererRegistration<View>[]
   controls?: readonly { id: string; component: View }[]
   explainers?: readonly { id: string; component: View }[]
-  sampleConstraints?: Readonly<Record<string, (sample: Sample, constraint: ConstraintSpec) => boolean | string>>
+  sampleConstraints?: Readonly<Record<string, (sample: SampleMetadata, constraint: ConstraintSpec) => boolean | string>>
 }
 
 function index<T>(items: readonly T[], key: (item: T) => string, group: string) {
@@ -54,7 +54,7 @@ export function createPipelineRegistry<View>(config: RegistryConfig<View>) {
     return entry
   })), item => implementationKey(item.spec), 'implementations')
 
-  function compatibleAlgorithms(sample: Sample, categoryId?: string) {
+  function compatibleAlgorithms(sample: SampleMetadata, categoryId?: string) {
     const category = categoryId ? categories.get(categoryId) : undefined
     if (categoryId && !category) return []
     const ids = category?.algorithmIds ?? [...new Set(config.algorithms.map(item => item.id))]

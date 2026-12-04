@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="UTF-8"><title>工作台本机验收</title>
+<body><main class="page"><h1>工作台本机验收</h1>
+<p>仅使用 cv-workbench-acceptance 测试数据库，不接触日常实验数据。</p>
+<button id="suite">验证迁移、失败重试与清理竞争</button>
+<button id="clear">在另一页清理 A</button>
+<button id="touch">验证触屏平移与缩放</button>
+<button id="cpu">验证外网阻断下CPU重算与复用</button>
+<button id="states">显示运行中、失败和预览错误</button>
+<button id="recent">刷新全局素材</button>
+<p id="event" role="status">等待跨页通知</p><pre id="result" role="status">待验证</pre>
+<div id="library"></div><div id="graph"></div></main><script type="module" src="./workbench.ts"></script></body></html>

@@ -21,6 +21,23 @@ test('算法级阈值只更新绑定实例，快照与当前代码可以独立�
   } } })).toThrow('parameterBindings/low')
 })
 
+test('六选项字符串参数按实例保存到快照', () => {
+  const choices = ['Roberts', 'Prewitt', 'Sobel', 'Laplacian', 'Kirsch', 'LoG']
+  const definitions = operations.map(operation => operation.id === 'repeat' ? {
+    ...operation,
+    parameters: [{ id: 'edgeKernel', label: '边缘核', type: 'string', default: 'Sobel',
+      constraints: { choices }, control: { controlId: 'select' } }],
+  } : operation)
+  const registry = fixtureRegistry({}, branching, definitions, [{ id: 'select', component: 'select' }])
+  const store = createParameterStore(registry.resolve(branching.id, 'fixture'))
+  store.set('edgeKernel', 'Kirsch', 'd-left')
+  const snapshot = store.snapshot()
+  expect(snapshot.operationParameters['d-left'].edgeKernel).toBe('Kirsch')
+  expect(snapshot.operationParameters['c-right'].edgeKernel).toBe('Sobel')
+  store.set('edgeKernel', '未知', 'd-left')
+  expect(() => store.snapshot()).toThrow('d-left')
+})
+
 test('同一算子的两个实例独立应用默认值、覆盖和手动编辑', () => {
   const definitions = operations.map(operation => operation.id === 'repeat' ? {
     ...operation, parameters: [{ id: 'factor', label: '倍数', type: 'number', default: 2, control: { controlId: 'number' } }],

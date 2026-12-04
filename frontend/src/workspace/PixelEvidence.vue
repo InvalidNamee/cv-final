@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, ref, watchEffect } from 'vue'
 import type { DataStore } from '../core/data/store'
 import type { DataRef } from '../core/schema/data'
 import type { RendererConfig } from '../core/schema/presentation'
@@ -50,6 +50,64 @@ function at(id: string, channel = 0) {
   const p = point.value
   return image && p ? valueAt(image, p.x, p.y, channel) : undefined
 }
+const medianSize = computed(() => {
+  const ref = props.bindings.output
+  const parameters = ref ? props.store.read(ref).metadata?.parameters as Readonly<Record<string, unknown>> | undefined : undefined
+  return Number(parameters?.kernel ?? props.parameters?.kernel ?? 3)
+})
+const medianWindow = computed(() => mode.value === 'median' && base.value && point.value
+  ? windowValues(base.value, point.value, medianSize.value) : [])
+const medianSorted = computed(() => medianWindow.value.flat().map(item => item.value).sort((a, b) => a - b))
+const median = computed(() => medianSorted.value[Math.floor(medianSorted.value.length / 2)])
+const rectWidth = ref(5)
+const rectHeight = ref(5)
+const integralRect = computed(() => {
+  const input = values.value.input
+  const integral = values.value.integral
+  const p = point.value
+  if (mode.value !== 'integral' || !input || !integral || !p) return
+  const width = Math.max(1, Math.min(input.cols, Math.trunc(rectWidth.value)))
+  const height = Math.max(1, Math.min(input.rows, Math.trunc(rectHeight.value)))
+  const x1 = Math.max(0, Math.min(input.cols - width, p.x - Math.floor(width / 2)))
+  const y1 = Math.max(0, Math.min(input.rows - height, p.y - Math.floor(height / 2)))
+  const x2 = x1 + width
+  const y2 = y1 + height
+  const sum = valueAt(integral, x2, y2) - valueAt(integral, x1, y2)
+    - valueAt(integral, x2, y1) + valueAt(integral, x1, y1)
+  return { x1, y1, x2, y2, width, height, sum }
+})
+const harrisPoints = computed(() => mode.value === 'harris' ? pointList(values.value.kept) : [])
+const harrisKept = computed(() => !!point.value && harrisPoints.value.some(item =>
+  item.x === point.value!.x && item.y === point.value!.y))
+const harrisWindow = computed(() => mode.value === 'harris' && values.value.response && point.value
+  ? windowValues(values.value.response, point.value, 3) : [])
+const orbPoints = computed(() => mode.value === 'orb' ? pointList(values.value.keypoints) : [])
+const orbRow = computed(() => {
+  const points = values.value.keypoints
+  const p = point.value
+  if (mode.value !== 'orb' || !points || !p) return
+  let best: { index: number; x: number; y: number; distance: number } | undefined
+  for (let index = 0; index < points.rows; index++) {
+    const x = valueAt(points, 0, index)
+    const y = valueAt(points, 1, index)
+    if (x < 0) continue
+    const distance = (x - p.x) ** 2 + (y - p.y) ** 2
+    if (!best || distance < best.distance) best = { index, x, y, distance }
+  }
+  return best
+})
+const orb = computed(() => {
+  const row = orbRow.value
+  const points = values.value.keypoints
+  const descriptors = values.value.descriptors
+  if (!row || !points || !descriptors) return
+  return {
+    ...row,
+    size: valueAt(points, 2, row.index),
+    angle: valueAt(points, 3, row.index),
+    bytes: Array.from({ length: descriptors.cols }, (_, column) => valueAt(descriptors, column, row.index)),
+  }
+})
 function coordinate(axis: 'x' | 'y', event: Event) {
   if (!base.value || !point.value) return
   const value = (event.target as HTMLInputElement).valueAsNumber
@@ -121,9 +179,41 @@ const region = computed(() => {
         </div>
         <p class="small">带底色的边界格使用补边取样，括号内是原图坐标。{{ config.options?.border === 'reflect101' ? '反射时不重复最外一行或列。' : '边界值取自最近的图内位置。' }}</p>
         <p>乘积之和 {{ numberText(sum) }} · 实际响应 {{ at('response') === undefined ? '待运行' : numberText(at('response')) }}
-          <span v-if="bindings.result"> · 取整并限制到 0–255 后 {{ numberText(at('result')) }}</span>
+          <span v-if="bindings.result"> · {{ config.options?.absolute ? '取绝对值、取整并限制到 0–255 后' : '取整并限制到 0–255 后' }} {{ numberText(at('result')) }}</span>
           <span v-else-if="mode === 'convolution'"> · 8 位输出待运行</span>
         </p>
+      </template>
+      <template v-else-if="mode === 'median'">
+        <p>中心灰度 {{ numberText(at('input')) }} · {{ medianSize }}×{{ medianSize }} 中值 {{ numberText(median) }} · 实际输出 {{ numberText(at('output')) }}</p>
+        <table aria-label="中值滤波输入邻域"><tbody><tr v-for="(row, y) in medianWindow" :key="y">
+          <td v-for="(item, x) in row" :key="x" :title="'来源 (' + item.x + ', ' + item.y + ')'">{{ numberText(item.value) }}</td>
+        </tr></tbody></table>
+        <p class="small">排序后 {{ medianSorted.map(value => numberText(value)).join('、') }}</p>
+      </template>
+      <template v-else-if="mode === 'integral'">
+        <div class="coordinates">
+          <label>宽 <input v-model.number="rectWidth" type="number" min="1" :max="values.input?.cols ?? 1"></label>
+          <label>高 <input v-model.number="rectHeight" type="number" min="1" :max="values.input?.rows ?? 1"></label>
+        </div>
+        <p v-if="integralRect">区域 ({{ integralRect.x1 }}, {{ integralRect.y1 }}) 到
+          ({{ integralRect.x2 }}, {{ integralRect.y2 }}) · 实际矩形和 {{ numberText(integralRect.sum) }}</p>
+        <p v-else class="small muted">运行积分图和输入步骤后查看矩形和。</p>
+      </template>
+      <template v-else-if="mode === 'harris'">
+        <p>响应 {{ numberText(at('response')) }} · {{ harrisKept ? '保留为角点' : '未保留' }}
+          · 共 {{ harrisPoints.length }} 个保留点</p>
+        <table v-if="harrisWindow.length" aria-label="Harris 响应邻域"><tbody><tr v-for="(row, y) in harrisWindow" :key="y">
+          <td v-for="(item, x) in row" :key="x" :title="'来源 (' + item.x + ', ' + item.y + ')'">{{ numberText(item.value) }}</td>
+        </tr></tbody></table>
+        <button v-if="harrisPoints.length" type="button" @click="selection.pixel = harrisPoints[0]">定位首个保留点</button>
+      </template>
+      <template v-else-if="mode === 'orb'">
+        <p>关键点 {{ orbPoints.length }} 个<span v-if="orb"> · 当前 ({{ orb.x }}, {{ orb.y }})
+          · 尺寸 {{ numberText(orb.size) }} · 方向 {{ numberText(orb.angle) }}°</span></p>
+        <p v-if="orb" class="small numeric descriptor">描述子
+          {{ orb.bytes.map(byte => byte.toString(16).padStart(2, '0')).join(' ') }}</p>
+        <p v-else-if="!orbPoints.length" class="small muted">没有检出关键点，结果是有效的空结果。</p>
+        <button v-if="orbPoints.length" type="button" @click="selection.pixel = orbPoints[0]">定位首个关键点</button>
       </template>
       <template v-else-if="ring.length">
         <p>中心灰度 {{ numberText(at('input')) }} · 阈值 {{ threshold }} · {{ ring.some(item => item.match) ? '有连续 9 点通过' : '没有连续 9 点通过' }}</p>
@@ -191,5 +281,6 @@ td { text-align: right; padding: .15rem .3rem; border: 1px solid var(--color-bor
 td small { display: block; }
 .center { background: #f5cfb6; }
 .padded:not(.center) { background: #e4e9ef; }
+.descriptor { overflow-wrap: anywhere; }
 svg { width: 100%; max-height: 12rem; }
 </style>

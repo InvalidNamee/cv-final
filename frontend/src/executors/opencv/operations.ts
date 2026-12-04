@@ -1,6 +1,7 @@
 import type { KeyPointVector, Mat } from '@techstark/opencv-js'
 import type { ExecutorRegistration, OperationCall, RuntimeValue } from '../../core/execution/contracts'
 import type { PreviewValue } from '../../core/data/store'
+import { edgeKernels, type EdgeKernelName } from '../../operations/opencv/basic'
 import { openCvOperations } from '../../operations/opencv/definitions'
 import { kernels, type KernelPreset } from '../../operations/opencv/teaching'
 import { loadOpenCv, type OpenCv } from './runtime'
@@ -70,7 +71,7 @@ function adapter(implementationId: string, compute: Compute) {
           const target = definition.outputs.find(output => output.id === port)
           if (!target) throw new Error('未定义输出端口 ' + port)
           return [port, {
-            value: mat, schema: target.schema, metadata: { width: mat.cols, height: mat.rows },
+            value: mat, schema: target.schema, metadata: { width: mat.cols, height: mat.rows, parameters: call.parameters },
             dispose: () => mat.delete(),
           }]
         }))
@@ -153,6 +154,9 @@ export const openCvExecutor: ExecutorRegistration = {
     }),
     adapter('quantize-image', (cv, read, output) => {
       readMat(cv, read('response')).convertTo(output('image'), cv.CV_8U)
+    }),
+    adapter('display-response', (cv, read, output) => {
+      cv.convertScaleAbs(readMat(cv, read('response')), output('image'))
     }),
     adapter('gray-frequency', (cv, read, output) => {
       const images = new cv.MatVector()
@@ -261,6 +265,368 @@ export const openCvExecutor: ExecutorRegistration = {
         strong.delete()
       }
     }),
+    adapter('color-space', async (cv, read, output) => {
+      const rgba = await readRgba(cv, read('input'))
+      const rgb = new cv.Mat()
+      const hsv = new cv.Mat()
+      const channels = new cv.MatVector()
+      try {
+        cv.cvtColor(rgba, rgb, cv.COLOR_RGBA2RGB)
+        cv.cvtColor(rgb, output('gray'), cv.COLOR_RGB2GRAY)
+        cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV)
+        cv.split(hsv, channels)
+        channels.get(0).copyTo(output('hue'))
+        channels.get(1).copyTo(output('saturation'))
+        channels.get(2).copyTo(output('value'))
+      } finally {
+        rgba.delete()
+        rgb.delete()
+        hsv.delete()
+        channels.delete()
+      }
+    }),
+    adapter('gray-normalize', (cv, read, output) => {
+      const input = readMat(cv, read('input'))
+      const { minVal, maxVal } = (cv.minMaxLoc as unknown as (src: Mat) => { minVal: number; maxVal: number })(input)
+      const alpha = maxVal > minVal ? 255 / (maxVal - minVal) : 1
+      input.convertTo(output('image'), cv.CV_8U, alpha, maxVal > minVal ? -minVal * alpha : 0)
+      const stats = output('stats')
+      stats.create(1, 2, cv.CV_32F)
+      stats.data32F.set([minVal, maxVal])
+    }),
+    adapter('geometric-normalize', async (cv, read, output, { angle, scale }) => {
+      const input = await readRgba(cv, read('input'))
+      const transform = cv.getRotationMatrix2D(new cv.Point(input.cols / 2, input.rows / 2), Number(angle), Number(scale))
+      try {
+        transform.copyTo(output('matrix'))
+        cv.warpAffine(input, output('image'), transform, new cv.Size(input.cols, input.rows),
+          cv.INTER_LINEAR, cv.BORDER_REFLECT_101)
+      } finally {
+        input.delete()
+        transform.delete()
+      }
+    }),
+    adapter('median-filter', (cv, read, output, { kernel }) => {
+      cv.medianBlur(readMat(cv, read('input')), output('image'), Number(kernel))
+    }),
+    adapter('contrast-adjust', (cv, read, output, { gain }) => {
+      cv.convertScaleAbs(readMat(cv, read('input')), output('image'), Number(gain), 0)
+    }),
+    adapter('edge-kernel', (cv, _read, output, { kernel }) => {
+      const weights = output('weights')
+      const name = kernel as EdgeKernelName
+      if (name === 'LoG') {
+        const size = 5
+        const impulse = cv.Mat.zeros(size, size, cv.CV_32F)
+        const blurred = new cv.Mat()
+        try {
+          impulse.data32F[(size * size - 1) / 2] = 1
+          cv.GaussianBlur(impulse, blurred, new cv.Size(size, size), 0, 0, cv.BORDER_CONSTANT)
+          cv.Laplacian(blurred, weights, cv.CV_32F)
+        } finally {
+          impulse.delete()
+          blurred.delete()
+        }
+        return
+      }
+      const values = edgeKernels[name]
+      weights.create(values.length, values[0].length, cv.CV_32F)
+      weights.data32F.set(values.flat())
+    }),
+    adapter('log-dog', (cv, read, output, { mode, size1, size2 }) => {
+      const input = readMat(cv, read('input'))
+      const first = output('first')
+      const second = output('second')
+      const response = output('response')
+      cv.GaussianBlur(input, first, new cv.Size(Number(size1), Number(size1)), 0)
+      if (mode === 'DoG') {
+        cv.GaussianBlur(input, second, new cv.Size(Number(size2), Number(size2)), 0)
+        const firstFloat = new cv.Mat()
+        const secondFloat = new cv.Mat()
+        try {
+          first.convertTo(firstFloat, cv.CV_32F)
+          second.convertTo(secondFloat, cv.CV_32F)
+          cv.subtract(firstFloat, secondFloat, response)
+        } finally {
+          firstFloat.delete()
+          secondFloat.delete()
+        }
+      } else {
+        first.copyTo(second)
+        cv.Laplacian(first, response, cv.CV_32F)
+      }
+      cv.convertScaleAbs(response, output('image'))
+    }),
+    adapter('gabor-kernel', (cv, _read, output, { theta, kernel, sigma, lambda, gamma }) => {
+      const size = Number(kernel)
+      const half = Math.floor(size / 2)
+      const angle = Number(theta) * Math.PI / 180
+      const cos = Math.cos(angle)
+      const sin = Math.sin(angle)
+      const values = new Float32Array(size * size)
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const dx = x - half
+          const dy = y - half
+          const along = dx * cos + dy * sin
+          const across = -dx * sin + dy * cos
+          const envelope = Math.exp(-(along * along + Number(gamma) ** 2 * across * across) / (2 * Number(sigma) ** 2))
+          values[y * size + x] = envelope * Math.cos(2 * Math.PI * along / Number(lambda))
+        }
+      }
+      const weights = output('weights')
+      weights.create(size, size, cv.CV_32F)
+      weights.data32F.set(values)
+    }),
+    adapter('gabor-energy', (cv, read, output) => {
+      const energy = output('energy')
+      const squares: Mat[] = []
+      try {
+        for (let i = 0; i < 4; i++) {
+          const square = new cv.Mat()
+          cv.multiply(readMat(cv, read('response-' + i)), readMat(cv, read('response-' + i)), square)
+          squares.push(square)
+        }
+        cv.add(squares[0], squares[1], energy)
+        cv.add(energy, squares[2], energy)
+        cv.add(energy, squares[3], energy)
+      } finally {
+        for (const square of squares) square.delete()
+      }
+    }),
+    adapter('integral-image', (cv, read, output) => {
+      cv.integral(readMat(cv, read('input')), output('integral'), cv.CV_32S)
+    }),
+    adapter('threshold-image', (cv, read, output, { threshold }) => {
+      cv.threshold(readMat(cv, read('input')), output('binary'), Number(threshold), 255, cv.THRESH_BINARY)
+    }),
+    adapter('connected-components', (cv, read, output) => {
+      const centroids = new cv.Mat()
+      const scaled = new cv.Mat()
+      const colored = new cv.Mat()
+      try {
+        cv.connectedComponentsWithStats(readMat(cv, read('binary')), output('labels'), output('stats'),
+          centroids, 8, cv.CV_32S)
+        cv.normalize(output('labels'), scaled, 0, 255, cv.NORM_MINMAX, cv.CV_8U)
+        cv.applyColorMap(scaled, colored, cv.COLORMAP_JET)
+        cv.cvtColor(colored, output('colored'), cv.COLOR_BGR2RGB)
+      } finally {
+        centroids.delete()
+        scaled.delete()
+        colored.delete()
+      }
+    }),
+    adapter('harris-response', (cv, read, output, { k }) => {
+      cv.cornerHarris(readMat(cv, read('input')), output('response'), 2, 3, Number(k))
+    }),
+    adapter('harris-select', (cv, read, output, { k, quality, minDistance, maxCorners }) => {
+      const corners = new cv.Mat()
+      const mask = new cv.Mat()
+      try {
+        cv.goodFeaturesToTrack(readMat(cv, read('input')), corners, Number(maxCorners), Number(quality),
+          Number(minDistance), mask, 3, true, Number(k))
+        const points = output('points')
+        points.create(Math.max(1, corners.rows), 2, cv.CV_32S)
+        if (!corners.rows) {
+          points.data32S.set([-1, -1])
+          return
+        }
+        const values = new Int32Array(corners.rows * 2)
+        for (let i = 0; i < corners.rows; i++) {
+          values[i * 2] = Math.round(corners.data32F[i * 2])
+          values[i * 2 + 1] = Math.round(corners.data32F[i * 2 + 1])
+        }
+        points.data32S.set(values)
+      } finally {
+        corners.delete()
+        mask.delete()
+      }
+    }),
+    adapter('orb-detect', (cv, read, output, { nfeatures, scaleFactor, nlevels, edgeThreshold, fastThreshold }) => {
+      const orb = new cv.ORB(Number(nfeatures), Number(scaleFactor), Number(nlevels), Number(edgeThreshold),
+        0, 2, cv.ORB_HARRIS_SCORE, 31, Number(fastThreshold))
+      const keypoints = new cv.KeyPointVector()
+      const descriptors = new cv.Mat()
+      const mask = new cv.Mat()
+      try {
+        orb.detectAndCompute(readMat(cv, read('input')), mask, keypoints, descriptors)
+        const count = keypoints.size()
+        const points = output('keypoints')
+        points.create(Math.max(1, count), 4, cv.CV_32F)
+        if (!count) {
+          points.data32F.set([-1, -1, 0, 0])
+          output('descriptors').create(0, 32, cv.CV_8U)
+          return
+        }
+        const values = new Float32Array(count * 4)
+        for (let i = 0; i < count; i++) {
+          const keypoint = keypoints.get(i)
+          values[i * 4] = keypoint.pt.x
+          values[i * 4 + 1] = keypoint.pt.y
+          values[i * 4 + 2] = keypoint.size
+          values[i * 4 + 3] = keypoint.angle
+        }
+        points.data32F.set(values)
+        descriptors.copyTo(output('descriptors'))
+      } finally {
+        orb.delete()
+        keypoints.delete()
+        descriptors.delete()
+        mask.delete()
+      }
+    }),
+    adapter('orb-mark', (cv, read, output) => {
+      const marked = output('image')
+      cv.cvtColor(readMat(cv, read('input')), marked, cv.COLOR_GRAY2RGB)
+      const points = readMat(cv, read('keypoints'))
+      for (let row = 0; row < points.rows; row++) {
+        const x = points.data32F[row * 4]
+        if (x < 0) continue
+        const y = points.data32F[row * 4 + 1]
+        const size = points.data32F[row * 4 + 2]
+        const angle = points.data32F[row * 4 + 3] * Math.PI / 180
+        const radius = Math.max(2, Math.round(size / 2))
+        cv.circle(marked, new cv.Point(Math.round(x), Math.round(y)), radius, new cv.Scalar(255, 70, 20), 1)
+        cv.line(marked, new cv.Point(Math.round(x), Math.round(y)),
+          new cv.Point(Math.round(x + radius * Math.cos(angle)), Math.round(y + radius * Math.sin(angle))),
+          new cv.Scalar(255, 70, 20), 1)
+      }
+    }),
+    adapter('pixel-features', async (cv, read, output, { stride }) => {
+      const rgba = await readRgba(cv, read('input'))
+      const step = Math.max(1, Math.trunc(Number(stride)))
+      const rows = Math.ceil(rgba.rows / step) * Math.ceil(rgba.cols / step)
+      const features = output('features')
+      features.create(rows, 3, cv.CV_32F)
+      let index = 0
+      try {
+        for (let y = 0; y < rgba.rows; y += step) {
+          for (let x = 0; x < rgba.cols; x += step) {
+            const pixel = (y * rgba.cols + x) * 4
+            features.data32F[index++] = rgba.data[pixel]
+            features.data32F[index++] = rgba.data[pixel + 1]
+            features.data32F[index++] = rgba.data[pixel + 2]
+          }
+        }
+      } finally {
+        rgba.delete()
+      }
+    }),
+    adapter('kmeans', (cv, read, output, { k }) => {
+      const criteria = new cv.TermCriteria(cv.TermCriteria_EPS + cv.TermCriteria_MAX_ITER, 20, 1.0)
+      cv.kmeans(readMat(cv, read('input')), Number(k), output('labels'), criteria, 3,
+        (cv as unknown as { KMEANS_PP_CENTERS: number }).KMEANS_PP_CENTERS, output('centers'))
+    }),
+    adapter('quantize-colors', async (cv, read, output) => {
+      const input = await readRgba(cv, read('input'))
+      const centers = readMat(cv, read('centers'))
+      const result = output('image')
+      result.create(input.rows, input.cols, cv.CV_8UC4)
+      try {
+        for (let pixel = 0; pixel < input.rows * input.cols; pixel++) {
+          const r = input.data[pixel * 4]
+          const g = input.data[pixel * 4 + 1]
+          const b = input.data[pixel * 4 + 2]
+          let best = 0
+          let bestDistance = Infinity
+          for (let center = 0; center < centers.rows; center++) {
+            const dr = r - centers.data32F[center * 3]
+            const dg = g - centers.data32F[center * 3 + 1]
+            const db = b - centers.data32F[center * 3 + 2]
+            const distance = dr * dr + dg * dg + db * db
+            if (distance < bestDistance) {
+              best = center
+              bestDistance = distance
+            }
+          }
+          result.data[pixel * 4] = centers.data32F[best * 3]
+          result.data[pixel * 4 + 1] = centers.data32F[best * 3 + 1]
+          result.data[pixel * 4 + 2] = centers.data32F[best * 3 + 2]
+          result.data[pixel * 4 + 3] = input.data[pixel * 4 + 3]
+        }
+      } finally {
+        input.delete()
+      }
+    }),
+    adapter('bow-dictionary', (cv, read, output, { k }) => {
+      const descriptors = readMat(cv, read('input'))
+      const centers = output('centers')
+      if (!descriptors.rows) {
+        centers.create(Number(k), 32, cv.CV_32F)
+        return
+      }
+      const floatDescriptors = new cv.Mat()
+      const labels = new cv.Mat()
+      const criteria = new cv.TermCriteria(cv.TermCriteria_EPS + cv.TermCriteria_MAX_ITER, 20, 1.0)
+      try {
+        descriptors.convertTo(floatDescriptors, cv.CV_32F)
+        cv.kmeans(floatDescriptors, Number(k), labels, criteria, 3,
+          (cv as unknown as { KMEANS_PP_CENTERS: number }).KMEANS_PP_CENTERS, centers)
+      } finally {
+        floatDescriptors.delete()
+        labels.delete()
+      }
+    }),
+    adapter('bow-histogram', (cv, read, output) => {
+      const descriptors = readMat(cv, read('input'))
+      const centers = readMat(cv, read('centers'))
+      const histogram = output('histogram')
+      histogram.create(centers.rows, 1, cv.CV_32F)
+      histogram.data32F.fill(0)
+      const assignments = output('assignments')
+      assignments.create(descriptors.rows, 1, cv.CV_32S)
+      assignments.data32S.fill(-1)
+      if (!descriptors.rows) return
+      const floatDescriptors = new cv.Mat()
+      const matcher = new cv.BFMatcher(cv.NORM_L2, false)
+      const matches = new cv.DMatchVector()
+      try {
+        descriptors.convertTo(floatDescriptors, cv.CV_32F)
+        matcher.match(floatDescriptors, centers, matches)
+        for (let i = 0; i < matches.size(); i++) {
+          const index = (matches.get(i) as unknown as { trainIdx: number }).trainIdx
+          const query = (matches.get(i) as unknown as { queryIdx: number }).queryIdx
+          if (index >= 0) {
+            assignments.data32S[query] = index
+            histogram.data32F[index]++
+          }
+        }
+      } finally {
+        floatDescriptors.delete()
+        matcher.delete()
+        matches.delete()
+      }
+    }),
+    adapter('angle-histogram', (cv, read, output) => {
+      const images = new cv.MatVector()
+      const mask = new cv.Mat()
+      try {
+        images.push_back(readMat(cv, read('input')))
+        cv.calcHist(images, [0], mask, output('histogram'), [256], [0, 360])
+      } finally {
+        images.delete()
+        mask.delete()
+      }
+    }),
+    adapter('normalize-vector', (cv, read, output) => {
+      cv.normalize(readMat(cv, read('input')), output('normalized'), 1, 0, cv.NORM_L1, cv.CV_32F)
+    }),
+    adapter('feature-fusion', (cv, read, output) => {
+      const left = new cv.Mat()
+      const right = new cv.Mat()
+      const vector = new cv.MatVector()
+      try {
+        cv.transpose(readMat(cv, read('left')), left)
+        cv.transpose(readMat(cv, read('right')), right)
+        vector.push_back(left)
+        vector.push_back(right)
+        cv.hconcat(vector, output('fused'))
+      } finally {
+        left.delete()
+        right.delete()
+        vector.delete()
+      }
+    }),
     adapter('edge-hysteresis', (cv, read, output, _parameters, connected) => {
       const classes = readMat(cv, read('classes'))
       const candidates = new cv.Mat()
@@ -294,15 +660,32 @@ export async function renderImagePreview(data: RuntimeValue, options?: Readonly<
   const { cv } = await loadOpenCv()
   const mat = readMat(cv, data.value)
   const canvas = document.createElement('canvas')
-  const display = ['float32', 'int16'].includes(data.schema.dtype ?? '') ? new cv.Mat() : undefined
+  const integral = data.schema.layout === 'integral'
+  const display = integral || ['float32', 'int16'].includes(data.schema.dtype ?? '') ? new cv.Mat() : undefined
   const magnitude = options?.sqrt ? new cv.Mat() : undefined
+  const labels = data.schema.type === 'labels' ? new cv.Mat() : undefined
+  const colored = data.schema.type === 'labels' ? new cv.Mat() : undefined
+  const rgb = data.schema.type === 'labels' ? new cv.Mat() : undefined
   try {
-    if (magnitude) cv.sqrt(mat, magnitude)
-    if (display) cv.convertScaleAbs(magnitude ?? mat, display, Number(options?.scale ?? 1))
-    cv.imshow(canvas, display ?? mat)
+    if (labels && colored && rgb) {
+      cv.normalize(mat, labels, 0, 255, cv.NORM_MINMAX, cv.CV_8U)
+      cv.applyColorMap(labels, colored, cv.COLORMAP_JET)
+      cv.cvtColor(colored, rgb, cv.COLOR_BGR2RGB)
+      cv.imshow(canvas, rgb)
+    } else {
+      if (magnitude) cv.sqrt(mat, magnitude)
+      if (display) {
+        if (integral) cv.normalize(mat, display, 0, 255, cv.NORM_MINMAX, cv.CV_8U)
+        else cv.convertScaleAbs(magnitude ?? mat, display, Number(options?.scale ?? 1))
+      }
+      cv.imshow(canvas, display ?? mat)
+    }
   } finally {
     magnitude?.delete()
     display?.delete()
+    labels?.delete()
+    colored?.delete()
+    rgb?.delete()
   }
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
   if (!blob) throw new Error('无法生成节点预览，请重试')

@@ -2,7 +2,7 @@ import type { DataSchema } from '../schema/data'
 import type { ExecutionSpec } from '../schema/execution'
 import type { Algorithm, DataNode, OperationDefinition, OperationNode, ParameterSpec, Stage, StageStep } from '../schema/pipeline'
 import type { ExplainerConfig, RendererDefinition } from '../schema/presentation'
-import type { ConstraintSpec, Sample, SampleContract } from '../schema/sample'
+import type { ConstraintSpec, Sample, SampleContract, SampleMetadata } from '../schema/sample'
 
 export interface PipelineRegistry {
   renderers: readonly RendererDefinition[]
@@ -267,14 +267,14 @@ export function resolveDefinition(algorithm: Algorithm, registry: PipelineRegist
 
 export type ResolvedPipeline = ReturnType<typeof resolveDefinition>
 
-function matchingResources(sample: Sample, input: SampleContract['inputs'][number]) {
+function matchingResources<T extends SampleMetadata>(sample: T, input: SampleContract['inputs'][number]): T['resources'] {
   return sample.resources.filter(resource => (resource.role ?? resource.id) === input.name
     && resource.type === input.schema.type && (!resource.schema || compatible(resource.schema, input.schema)))
 }
 
 export function checkSample(
-  contract: SampleContract, sample: Sample,
-  validators?: Readonly<Record<string, (sample: Sample, constraint: ConstraintSpec) => boolean | string>>,
+  contract: SampleContract, sample: SampleMetadata,
+  validators?: Readonly<Record<string, (sample: SampleMetadata, constraint: ConstraintSpec) => boolean | string>>,
 ) {
   const errors: string[] = []
   if (new Set(sample.resources.map(resource => resource.id)).size !== sample.resources.length) {
@@ -300,7 +300,7 @@ export function checkSample(
 
 export function bindSample(
   algorithm: Algorithm, sample: Sample,
-  validators?: Readonly<Record<string, (sample: Sample, constraint: ConstraintSpec) => boolean | string>>,
+  validators?: Readonly<Record<string, (sample: SampleMetadata, constraint: ConstraintSpec) => boolean | string>>,
 ) {
   const errors = checkSample(algorithm.sampleContract, sample, validators)
   if (errors.length) throw new Error(errors.join('；'))

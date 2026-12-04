@@ -1,5 +1,5 @@
 import type { Algorithm, DataNode } from '../core/schema/pipeline'
-import type { Category } from '../core/schema/sample'
+import { defineCategory, type Category } from '../core/schema/sample'
 import { cornerOverlay, gray, rgba } from '../operations/opencv/definitions'
 import {
   countSchema, fastThreshold, frequencySchema, kernelSchema, lookupSchema, pointsSchema,
@@ -35,8 +35,7 @@ function experiment(id: string, name: string, steps: Step[], result: DataNode, s
 
 function convolution(id: string, name: string, kernelOp: string, result: DataNode) {
   const weights = artifactNode('weights', '卷积核权重', kernelSchema, [
-    view('matrix', { data: 'weights' }, { gaussian: kernelOp === 'gaussian-kernel' }),
-    view('heatmap', { data: 'weights' }),
+    view('heatmap', { data: 'weights' }, { gaussian: kernelOp === 'gaussian-kernel' }),
   ])
   const response = artifactNode('response', '浮点卷积响应', responseSchema, [
     view('convolution', { input: 'gray', kernel: weights.id, response: 'response', result: result.id },
@@ -111,8 +110,13 @@ export const classicExperiments = [
   fast,
 ]
 
-export const classicCategory: Category = {
+export const classicCategory: Category = defineCategory({
   // 保留原类别 ID，使已有素材仍可恢复。
-  id: 'edge-detection', name: '经典图像处理', sampleContract: classicImageContract,
-  semanticTags: ['classic', 'edge-detection'], algorithmIds: classicExperiments.map(item => item.id),
-}
+  id: 'edge-detection',
+  demoSampleIds: ['canny-shapes', 'moving-shapes', 'shapes-low-contrast'], name: '经典图像处理', sampleContract: classicImageContract,
+  semanticTags: ['classic', 'edge-detection'],
+  groups: [{
+    id: 'classic', name: '经典图像处理',
+    algorithmIds: classicExperiments.map(item => item.id),
+  }],
+})

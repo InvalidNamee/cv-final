@@ -164,7 +164,7 @@ test('离开媒体模块释放视频地址，选择图片不会自动请求处�
   await choose(wrapper, png())
   await choose(wrapper, mp4())
   wrapper.unmount()
-  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2)
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(3)
   expect(fetchMock).not.toHaveBeenCalled()
 })
 

@@ -1,5 +1,8 @@
 import { artifactKey, type StoredArtifact } from '../data/artifacts'
 import { archiveSample } from '../data/categorySamples'
+import { cacheGeneration, ClearedExperiment, currentKey, currentPrefix, scopedCacheKey, writeExperiment } from '../data/experimentCache'
+import { migrateExperimentData } from '../data/experimentMigration'
+import { canonicalSampleId } from '../data/userSamples'
 import type { ExperimentDatabase } from '../data/experimentDatabase'
 import type { DataStore } from '../data/store'
 import type { ResolvedPipeline } from '../pipeline/resolve'
@@ -30,6 +33,7 @@ export interface SavedRun extends Pick<ExecutionRun, 'id' | 'algorithmId' | 'alg
   status: ExecutionStatus | 'interrupted'
   tabId: string
   categoryId?: string
+  generation?: number
   inputs: readonly DataNode[]
   outputs: readonly DataNode[]
   inputArtifacts: SavedOutputs
@@ -72,19 +76,21 @@ type Entries = [string, unknown][]
 
 export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCodec, onIssue: () => void, onUpdate?: () => void, categoryId?: string) {
   const unsaved = new Map<string, SavedRun>()
-  const key = (id: string) => 'history:' + id
+  const key = (run: SavedRun) => currentKey(run.algorithmId, run.categoryId, run.sampleId, run.algorithmVersion, run.executorId)
 
   async function list(algorithmId: string) {
     const persisted = new Map<string, SavedRun>()
     try {
-      for (const run of await database.list<SavedRun>('history:')) persisted.set(run.id, run)
+      await migrateExperimentData(database)
+      for (const [storedKey, run] of await database.entries<SavedRun>(currentPrefix(algorithmId))) persisted.set(storedKey, run)
     } catch {
       onIssue()
     }
     for (const [id, run] of unsaved) persisted.set(id, run)
     const locks = await globalThis.navigator?.locks?.query()?.catch(() => undefined)
     const activeElsewhere = new Set(locks?.held?.map(lock => lock.name))
-    return [...persisted.values()].filter(run => run.algorithmId === algorithmId)
+    const generation = await cacheGeneration(database, algorithmId)
+    return [...persisted.values()].filter(run => run.algorithmId === algorithmId && (run.generation ?? 0) === generation)
       .map((run): SavedRun => run.status === 'running' && (locks !== undefined || run.tabId === tabId)
           && !activeRuns.has(run.id) && !activeElsewhere.has(lockName(run.id))
         ? { ...run, status: 'interrupted' } : run)
@@ -104,20 +110,24 @@ export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCo
       outputs: plan.algorithm.pipeline.outputNodeIds.map(node => plan.data.get(node)!),
     }
     const cacheWrites = new Map<string, SavedOutputs>()
+    const generation = cacheGeneration(database, algorithmId)
     activeRuns.add(id)
     const lease = holdRun(id)
 
     async function persist(next: SavedRun, entries: Entries = [], signal?: AbortSignal) {
       try {
-        await database.write([...entries, [key(id), next]], signal)
-        record = next
-        unsaved.delete(id)
+        const captured = await generation
+        const value = { ...next, generation: captured }
+        await writeExperiment(database, algorithmId, captured, [...entries, [key(value), value]], signal)
+        record = value
+        unsaved.delete(key(value))
         onUpdate?.()
         return true
-      } catch {
+      } catch (error) {
+        if (error instanceof ClearedExperiment) throw error
         if (signal?.aborted) return false
-        record = next
-        unsaved.set(id, record)
+        record = { ...next, generation: await generation.catch(() => next.generation ?? 0) }
+        unsaved.set(key(record), record)
         onIssue()
         onUpdate?.()
         return false
@@ -138,25 +148,32 @@ export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCo
         await lease.ready
         try {
           const { sample, entries } = await archiveSample(input, store)
+          const canonicalId = await canonicalSampleId(database, sample.id)
+          sample.id = canonicalId
+          record = { ...record, sampleId: canonicalId }
           const inputIds = Object.fromEntries(sample.resources.map(resource =>
             [plan.algorithm.sampleBindings[resource.role ?? resource.id], resource.artifactId]))
-          await persist({ ...record, inputArtifacts: inputIds }, [...entries, ['sample:' + sample.id, sample]])
+          await persist({ ...record, inputArtifacts: inputIds }, entries)
           return inputIds
-        } catch {
+        } catch (error) {
+          if (error instanceof ClearedExperiment) throw error
           onIssue()
           await persist(record)
           return {}
         }
       },
       async startStep(operationId: string, label: string, views: readonly DataNode[]) {
-        await persist({ ...record, status: 'running', steps: [...record.steps, {
+        await persist({ ...record, status: 'running', steps: [...record.steps.filter(step => step.operationId !== operationId), {
           operationId, label, views, startedAt: performance.now(), status: 'running', artifacts: {},
         }] })
       },
       async readCache(cacheKey: string, outputs: ReadonlyMap<string, DataNode>) {
         try {
-          return await readCachedOutputs(database, cacheKey, outputs, codec.decode, cacheWrites.get(cacheKey))
-        } catch {
+          const captured = await generation
+          if (await cacheGeneration(database, algorithmId) !== captured) throw new ClearedExperiment()
+          return await readCachedOutputs(database, scopedCacheKey(algorithmId, captured, cacheKey), outputs, codec.decode, cacheWrites.get(cacheKey))
+        } catch (error) {
+          if (error instanceof ClearedExperiment) throw error
           onIssue()
           return undefined
         }
@@ -184,7 +201,7 @@ export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCo
         const saved = await persist({ ...record, steps }, entries, signal)
         if (!saved && !signal.aborted) {
           record = { ...record, steps: [...steps.slice(0, -1), { ...step, artifacts: hit ? artifacts : {} }] }
-          unsaved.set(id, record)
+          unsaved.set(key(record), record)
         }
         signal.throwIfAborted()
         if (saved && complete && cacheKey && !hit && Object.keys(ids).length === views.size) cacheWrites.set(cacheKey, ids)
@@ -200,7 +217,9 @@ export function createRunJournal(database: ExperimentDatabase, codec: ArtifactCo
           }
           const finished = { ...record, status: outcome.status, steps, finishedAt: outcome.finishedAt, error: outcome.error }
           if (finished.status === 'succeeded' && !signal.aborted) {
-            if (!await persist(finished, [...cacheWrites], signal) && signal.aborted) {
+            const captured = await generation
+            const scoped = [...cacheWrites].map(([key, ids]): [string, SavedOutputs] => [scopedCacheKey(algorithmId, captured, key), ids])
+            if (!await persist(finished, scoped, signal) && signal.aborted) {
               await persist({ ...finished, status: 'cancelled' })
             }
           } else {

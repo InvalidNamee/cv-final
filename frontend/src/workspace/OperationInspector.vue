@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { computed, type Component } from 'vue'
-import { renderToString } from 'katex'
 import Slider from 'primevue/slider'
 import SelectButton from 'primevue/selectbutton'
-import { formatTemplate, type ParameterField } from '../core/pipeline/parameters'
+import { type ParameterField } from '../core/pipeline/parameters'
 import type { DataStore } from '../core/data/store'
 import type { RuntimeRegistry } from '../core/pipeline/registry'
 import type { PipelineProjection } from '../core/pipeline/projection'
 import type { DataRef } from '../core/schema/data'
 import type { DataNode } from '../core/schema/pipeline'
-import PipelineExplainer from './PipelineExplainer.vue'
 
 const props = defineProps<{
   operation?: PipelineProjection['graph'][number]
@@ -61,17 +59,6 @@ function range(field: ParameterField) {
       </template>
     </div>
     <p v-if="hint && (fields.length || invalid)" class="small" :class="invalid ? 'invalid' : 'muted'">{{ hint }}</p>
-    <p v-if="step?.presentation.description" class="small muted">{{ step.presentation.description }}</p>
-    <PipelineExplainer v-for="explainer in step?.explainers ?? []" :key="explainer.explainerId"
-      :config="explainer" :registry="registry" :store="store" :refs="refs" :parameters="values" />
-    <figure v-for="formula in step?.presentation.formulas ?? []" :key="formula.label" class="formula">
-      <figcaption class="small muted">{{ formula.label }}</figcaption>
-      <div v-html="renderToString(formatTemplate(formula.latex, values), { throwOnError: false })"></div>
-    </figure>
-    <div v-for="code in step?.presentation.codeTemplates ?? []" :key="code.label" class="code">
-      <h3 class="small">{{ code.label }}</h3>
-      <pre><code>{{ formatTemplate(code.source, values) }}</code></pre>
-    </div>
   </div>
 </template>
 
@@ -83,6 +70,4 @@ function range(field: ParameterField) {
 .field :deep(.p-selectbutton) { flex-wrap: wrap; }
 .field :deep(.p-inputnumber-input) { width: 100%; }
 .invalid { color: var(--color-primary-hover); }
-.formula, .code pre { overflow: auto; }
-.code pre { margin: 0; padding: var(--space-2); background: var(--color-stage); }
 </style>

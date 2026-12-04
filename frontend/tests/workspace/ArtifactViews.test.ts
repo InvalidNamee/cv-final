@@ -4,20 +4,21 @@ import { expect, test } from 'vitest'
 import { pipelineRegistry } from '../../src/app/pipelineRegistry'
 import { createDataStore } from '../../src/core/data/store'
 import { artifactNode, artifactView } from '../../src/algorithms/classicImage'
+import type { DataSchema } from '../../src/core/schema/data'
 import { gray, rgba } from '../../src/operations/opencv/definitions'
+import { descriptorSchema, orbKeypointsSchema } from '../../src/operations/opencv/features'
 import { countSchema, frequencySchema, kernelSchema, lookupSchema, responseSchema, scaledSchema } from '../../src/operations/opencv/teaching'
 import PipelineDataView from '../../src/workspace/PipelineDataView.vue'
 import { provideArtifactSelection } from '../../src/workspace/artifactSelection'
+import { pointList } from '../../src/workspace/artifactValues'
 
 function setup() {
   const store = createDataStore()
   const owner = store.createOwner('views')
   const refs = Object.create(null)
-  function put(id: string, schema: typeof gray | typeof rgba | typeof countSchema | typeof frequencySchema
-    | typeof lookupSchema | typeof kernelSchema | typeof responseSchema | typeof scaledSchema,
-  rows: number, cols: number, values: number[]) {
+  function put(id: string, schema: DataSchema, rows: number, cols: number, values: number[]) {
     refs[id] = store.put(owner, {
-      schema, value: { rows, cols, channels: () => 1, data: values, data64F: values, data32F: values },
+      schema, value: { rows, cols, channels: () => 1, data: values, data64F: values, data32F: values, data32S: values },
     })
   }
   return { store, owner, refs, put }
@@ -50,18 +51,49 @@ test('直方图、累计曲线、量化表和匹配图联动同一输入级，�
   }))
   try {
     const sections = wrapper.findAllComponents(PipelineDataView)
-    const select = (index: number) => sections[index].get('select')
+    const chooseView = (index: number, label: string) => sections[index].findAll('button').find(button => button.text() === label)!.trigger('click')
     const cursor = (index: number) => sections[index].get('input[type=number]')
     await cursor(0).setValue(90)
     await cursor(0).trigger('change')
     expect((cursor(1).element as HTMLInputElement).value).toBe('90')
     expect(sections[2].get('tr[data-gray="90"].current').text()).toContain('127.5')
-    await select(1).setValue('gray-table')
+    await chooseView(1, '灰度数值表')
     expect(sections[1].get('tr[data-gray="90"].current').text()).toContain('5')
     expect(sections[1].text()).toContain('累计 5 / 8')
-    await select(2).setValue('gray-match')
+    await chooseView(2, '灰度匹配图')
     expect(sections[2].text()).toContain('90 → 128')
     expect(sections[2].text()).toContain('30 个输入级映射到 128')
+  } finally {
+    wrapper.unmount()
+    store.release(owner)
+  }
+})
+
+test('描述子热力图和 ORB 关键点数据表保留真实值', async () => {
+  const { store, owner, refs, put } = setup()
+  put('keypoints', orbKeypointsSchema, 2, 4, [10, 20, 3, 45, 30, 40, 5, 90])
+  put('descriptor', descriptorSchema, 2, 4, [1, 2, 3, 4, 5, 6, 7, 8])
+  const nodes = [
+    artifactNode('keypoints', 'ORB 关键点', orbKeypointsSchema, [
+      artifactView('data-table', { data: 'keypoints' }),
+    ]),
+    artifactNode('descriptor', 'ORB 描述子', descriptorSchema, [
+      artifactView('heatmap', { data: 'descriptor' }),
+    ]),
+  ]
+  expect(pointList({ rows: 2, cols: 4, channels: 1, values: [10, 20, 3, 45, 30, 40, 5, 90] }))
+    .toEqual([{ x: 10, y: 20 }, { x: 30, y: 40 }])
+  expect(pipelineRegistry.renderers.get('heatmap')?.definition.supportedSchemas).toContainEqual({ type: 'descriptor' })
+  const wrapper = mount(defineComponent({
+    setup() {
+      provideArtifactSelection()
+      return () => h('div', nodes.map(node => h(PipelineDataView, { node, registry: pipelineRegistry, store, refs })))
+    },
+  }))
+  try {
+    const sections = wrapper.findAllComponents(PipelineDataView)
+    expect(sections[0].findAll('td').map(cell => cell.text())).toEqual(['10', '20', '3', '45', '30', '40', '5', '90'])
+    expect(sections[1].findAll('td').map(cell => cell.text())).toEqual(['1', '2', '3', '4', '5', '6', '7', '8'])
   } finally {
     wrapper.unmount()
     store.release(owner)

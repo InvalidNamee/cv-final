@@ -4,8 +4,8 @@ import { experimentRoutes } from '../app/router'
 
 const steps = [
   { title: '选择素材', detail: '本地图像、MP4 短视频或内置样例；视频可暂停后选取画面。' },
-  { title: '调整 Canny 阈值', detail: '设置低、高阈值，在浏览器内运行。' },
-  { title: '对照结果', detail: '并排查看原图和边缘图，点选步骤了解原理。' },
+  { title: '选择实验并调整参数', detail: '进入经典实验、基础图像处理或特征提取与表示工作台，按步骤调整参数。' },
+  { title: '对照结果', detail: '并排查看输入和结果，点选步骤查看实际产物和原理。' },
 ]
 </script>
 
@@ -14,7 +14,7 @@ const steps = [
     <section class="hero">
       <div class="intro">
         <h1 class="display-title">计算机视觉实验平台</h1>
-        <p class="lead muted">导入图像或短视频，在浏览器内运行 Canny 并查看边缘检测流程。</p>
+        <p class="lead muted">导入图像或短视频，在经典实验、基础图像处理或特征提取与表示工作台中运行算法并查看实际产物。</p>
         <div class="actions">
           <Button v-if="experimentRoutes[0]" as="RouterLink" :to="experimentRoutes[0].path"
             :label="`进入${String(experimentRoutes[0].meta?.title)}`" />

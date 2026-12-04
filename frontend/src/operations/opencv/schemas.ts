@@ -1,0 +1,9 @@
+export const rgba = { type: 'image', shape: ['H', 'W', 4], dtype: 'uint8', layout: 'RGBA' } as const
+export const gray = { type: 'image', shape: ['H', 'W'], dtype: 'uint8', layout: 'gray' } as const
+export const cornerOverlay = { type: 'image', shape: ['H', 'W', 3], dtype: 'uint8', layout: 'RGB' } as const
+export const binary = { ...gray, layout: 'binary' } as const
+export const gradient = { type: 'gradient', shape: ['H', 'W'], dtype: 'float32', layout: 'scalar' } as const
+export const angle = { ...gradient, layout: 'angle', metadata: { unit: '°' } } as const
+export const signedGradient = { ...gradient, dtype: 'int16' } as const
+export const squaredGradient = { ...gradient, layout: 'squared' } as const
+export const classifiedEdges = { ...gray, layout: 'edge-class' } as const

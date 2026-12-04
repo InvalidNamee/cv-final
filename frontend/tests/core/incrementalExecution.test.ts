@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto'
 import { expect, test, vi } from 'vitest'
 import { type StoredArtifact } from '../../src/core/data/artifacts'
 import { createExperimentDatabase } from '../../src/core/data/experimentDatabase'
+import { cachePrefix, currentKey, currentPrefix } from '../../src/core/data/experimentCache'
 import { createDataStore } from '../../src/core/data/store'
 import { createRunJournal } from '../../src/core/execution/runJournal'
 import { createRunManager } from '../../src/core/execution/runManager'
@@ -99,7 +100,7 @@ test('分支参数变化只重算该分支及汇合，汇合可读取缓存的�
   await database.close()
 })
 
-test('失败或取消的运行可查看已执行节点，但不会留下可复用索引', async () => {
+test('失败和取消覆盖同一作用域的当前快照，不保留历史或可复用索引', async () => {
   const database = createExperimentDatabase('cancel:' + crypto.randomUUID())
   const store = createDataStore()
   const owner = store.createOwner('sample')
@@ -125,21 +126,26 @@ test('失败或取消的运行可查看已执行节点，但不会留下可复�
 
   const failed = await manager.start(plan, { owner, sample }, params)
   expect(failed.status).toBe('failed')
+  const failedSnapshot = (await journal.list(plan.algorithm.id))[0]
+  expect(failedSnapshot.id).toBe(failed.id)
+  expect(failedSnapshot.steps.map(step => [step.status, step.source])).toEqual([['succeeded', 'computed'], ['failed', undefined]])
+  expect(failedSnapshot.steps[0].artifacts.a).toBeDefined()
+  expect(failedSnapshot.steps[1].error).toContain('实验失败')
   const work = manager.start(plan, { owner, sample }, params)
   await running
   manager.clear()
   complete()
   const cancelled = await work
   expect(cancelled.status).toBe('cancelled')
-  expect(await database.list('cache:')).toEqual([])
+  expect(await database.list(cachePrefix(plan.algorithm.id))).toEqual([])
   const saved = await journal.list(plan.algorithm.id)
-  const failedRecord = saved.find(run => run.id === failed.id)!
-  const cancelledRecord = saved.find(run => run.id === cancelled.id)!
-  expect(failedRecord.steps.map(step => [step.status, step.source])).toEqual([['succeeded', 'computed'], ['failed', undefined]])
-  expect(failedRecord.steps[0].artifacts.a).toBeDefined()
-  expect(failedRecord.steps[1].error).toContain('实验失败')
+  expect(saved).toHaveLength(1)
+  expect(saved[0].id).toBe(cancelled.id)
+  expect(saved.some(run => run.id === failed.id)).toBe(false)
+  const cancelledRecord = saved[0]
   expect(cancelledRecord.steps.at(-1)?.status).toBe('cancelled')
   expect(cancelledRecord.steps.at(-1)?.artifacts).toEqual({})
+  expect(await database.list('history:')).toEqual([])
   await manager.start(plan, { owner, sample }, params)
   expect(split).toHaveBeenCalledTimes(3)
   manager.clear()
@@ -147,8 +153,8 @@ test('失败或取消的运行可查看已执行节点，但不会留下可复�
   await database.close()
 })
 
-test('刷新后未结束的本页记录标为中断，局部写入失败不影响已有历史', async () => {
-  const name = 'history:' + crypto.randomUUID()
+test('刷新后未结束的当前状态标为中断，写入失败保留磁盘快照并只展示最新会话状态', async () => {
+  const name = 'current-snapshots:' + crypto.randomUUID()
   const database = createExperimentDatabase(name)
   const store = createDataStore()
   const owner = store.createOwner('sample')
@@ -165,8 +171,10 @@ test('刷新后未结束的本页记录标为中断，局部写入失败不影�
   await manager.start(plan, { owner, sample }, params)
   const saved = (await journal.list(branching.id))[0]
   expect(saved.steps.every(step => step.finishedAt! >= step.startedAt)).toBe(true)
-  const partial = { ...saved, id: 'reload', status: 'running', steps: [saved.steps[0]] }
-  await database.write([['history:reload', partial], ['history:other-tab', { ...partial, id: 'other-tab', tabId: 'other' }]])
+  const partial = { ...saved, sampleId: 'reload-sample', id: 'reload', status: 'running', steps: [saved.steps[0]] }
+  const other = { ...partial, sampleId: 'other-sample', id: 'other-tab', tabId: 'other' }
+  const key = (sampleId: string) => currentKey(saved.algorithmId, saved.categoryId, sampleId, saved.algorithmVersion, saved.executorId)
+  await database.write([[key(partial.sampleId), partial], [key(other.sampleId), other]])
   await database.close()
 
   const reopened = createExperimentDatabase(name)
@@ -187,14 +195,19 @@ test('刷新后未结束的本页记录标为中断，局部写入失败不影�
     else Reflect.deleteProperty(navigator, 'locks')
   }
 
-  vi.spyOn(reopened, 'write').mockRejectedValue(new Error('空间不足'))
+  const atomic = vi.spyOn(reopened, 'atomic').mockRejectedValue(new Error('空间不足'))
   const retries = createRunManager(registry, store, 'fixture', () => {}, next)
   const latest = await retries.start(plan, { owner, sample }, params)
   expect(latest.status).toBe('succeeded')
   expect(store.read(latest.dataInstances.result.dataRef).value).toBeInstanceOf(Blob)
   expect(report).toHaveBeenCalled()
-  expect((await next.list(branching.id)).find(run => run.id === saved.id)).toEqual(saved)
-  expect(await reopened.read('history:' + latest.id)).toBeUndefined()
+  expect(await reopened.read(key(saved.sampleId))).toEqual(saved)
+  expect(await reopened.list('history:')).toEqual([])
+  expect(await reopened.list(currentPrefix(plan.algorithm.id))).toHaveLength(3)
+  atomic.mockRestore()
+  const visible = (await next.list(branching.id)).filter(run => run.sampleId === saved.sampleId)
+  expect(visible).toHaveLength(1)
+  expect(visible[0].id).toBe(latest.id)
   retries.clear()
   manager.clear()
   store.release(owner)

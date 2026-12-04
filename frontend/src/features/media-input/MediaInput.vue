@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import FileUpload, { type FileUploadSelectEvent } from 'primevue/fileupload'
 import Message from 'primevue/message'
-import { SAMPLES, type Sample } from './samples'
+import { categorySamples, type Sample } from './samples'
 
 export interface MediaSelection {
   blob: Blob
@@ -11,10 +11,11 @@ export interface MediaSelection {
   metadata?: Readonly<Record<string, unknown>>
 }
 
-const props = defineProps<{ playerTarget?: string; preferredSampleIds?: readonly string[]; selectedLabel?: string; selectionReset?: number; retainSelection?: boolean }>()
+const props = defineProps<{ playerTarget?: string; categoryId?: string; demoSampleIds?: readonly string[]; preferredSampleIds?: readonly string[]; selectedLabel?: string; selectionReset?: number; retainSelection?: boolean }>()
 const samples = computed(() => {
   const preferred = new Set(props.preferredSampleIds)
-  return [...SAMPLES.filter(sample => preferred.has(sample.id)), ...SAMPLES.filter(sample => !preferred.has(sample.id))]
+  const available = categorySamples(props.categoryId, props.demoSampleIds)
+  return [...available.filter(sample => preferred.has(sample.id)), ...available.filter(sample => !preferred.has(sample.id))]
 })
 const emit = defineEmits<{ select: [selection: MediaSelection | null] }>()
 
@@ -28,7 +29,14 @@ const frameHint = ref('')
 const currentTime = ref(0)
 const currentName = ref('')
 const uploader = ref<{ clear: () => void }>()
+const preview = ref<string>()
+const failedDemos = ref<Set<string>>(new Set())
 let revision = 0
+
+function clearPreview() {
+  if (preview.value) URL.revokeObjectURL(preview.value)
+  preview.value = undefined
+}
 
 function closeVideo() {
   if (video.value) URL.revokeObjectURL(video.value.url)
@@ -40,12 +48,14 @@ function closeVideo() {
 watch(() => props.selectionReset, () => {
   revision++
   closeVideo()
+  clearPreview()
   currentName.value = ''
   error.value = ''
 })
 
 function beginSelection() {
   closeVideo()
+  clearPreview()
   error.value = ''
   currentName.value = ''
   if (!props.retainSelection) emit('select', null)
@@ -61,6 +71,7 @@ async function open(blob: Blob, name: string, current: number, asset?: string) {
       bitmap.close()
       if (current !== revision) return
       currentName.value = name
+      preview.value = URL.createObjectURL(blob)
       emit('select', { blob, label: name, metadata: { ...(asset ? { source: 'asset', asset } : { source: 'local-file' }), width, height } })
     } catch {
       if (current === revision) error.value = `无法读取图像「${name}」，请选择有效的 JPEG 或 PNG 文件`
@@ -128,7 +139,9 @@ async function captureFrame() {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
     if (current !== revision) return
     if (!blob) throw new Error()
-    emit('select', { blob, label: `${name} · ${time.toFixed(2)} s`, metadata: { source: 'video-frame', time, asset, width: canvas.width, height: canvas.height } })
+    clearPreview()
+    preview.value = URL.createObjectURL(blob)
+    emit('select', { blob, label: `${name} · ${time.toFixed(2)} s`, metadata: { source: 'video-frame', sourceName: name, time, asset, width: canvas.width, height: canvas.height } })
   } catch {
     if (current === revision) error.value = '无法截取当前画面，请重试'
   }
@@ -139,6 +152,7 @@ defineExpose({ openSample, hasVideo: computed(() => !!video.value) })
 onBeforeUnmount(() => {
   revision++
   closeVideo()
+  clearPreview()
 })
 </script>
 
@@ -150,12 +164,23 @@ onBeforeUnmount(() => {
         <span class="file-state" :class="{ placeholder: !(currentName || selectedLabel) }">{{ currentName || selectedLabel || '未选择文件' }}</span>
       </template>
     </FileUpload>
+    <div v-if="preview" class="chosen-preview">
+      <img :src="preview" :alt="currentName" />
+      <p class="small">{{ currentName }}</p>
+    </div>
     <div class="sample-row">
-      <span class="muted small">内置样例</span>
+      <h2 class="section-title">示例</h2>
       <div class="samples">
-        <Button v-for="sample in samples" :key="sample.url" :label="sample.name"
-          severity="secondary" outlined size="small" @click="openSample(sample)" />
+        <button v-for="sample in samples" :key="sample.url" type="button" class="sample-card"
+          :aria-label="sample.name" :disabled="failedDemos.has(sample.id)" @click="openSample(sample)">
+          <img v-if="!failedDemos.has(sample.id)" :src="sample.type === 'video' ? sample.poster : sample.url" :alt="sample.name"
+            loading="lazy" @error="failedDemos = new Set([...failedDemos, sample.id])" />
+          <span v-else class="preview-error">预览不可用</span>
+          <span class="sample-title">{{ sample.name }} <small>示例 · {{ sample.type === 'video' ? '视频' : '图片' }}</small></span>
+          <span class="small muted">{{ sample.purpose }}</span>
+        </button>
       </div>
+      <p v-if="!samples.length" class="small muted">当前分类暂无示例</p>
     </div>
     <Message v-if="error" severity="error" size="small" role="alert">{{ error }}</Message>
     <Teleport :to="playerTarget" :disabled="!playerTarget" defer>
@@ -193,8 +218,15 @@ onBeforeUnmount(() => {
 .file-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .file-state.placeholder { color: var(--color-muted); font-weight: 400; }
 .media :deep(.p-fileupload-basic) { flex-wrap: nowrap; min-width: 0; }
-.sample-row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-.samples { display: flex; gap: var(--space-2); }
+.sample-row { display: grid; gap: var(--space-2); }
+.samples { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: var(--space-2); }
+.sample-card { display: grid; gap: .4rem; text-align: left; padding: .6rem; border: 1px solid var(--color-line); border-radius: var(--radius-sm); background: var(--color-panel); color: inherit; font: inherit; cursor: pointer; min-width: 0; }
+.sample-card:hover, .sample-card:focus-visible { border-color: var(--color-primary); }
+.sample-card:disabled { opacity: .65; cursor: default; }
+.sample-card img, .preview-error { width: 100%; height: 85px; object-fit: contain; background: var(--color-stage); border-radius: 4px; }
+.sample-title { font-weight: 600; }
+.sample-title small { display: block; font-weight: 400; color: var(--color-muted); }
+.chosen-preview img { width: 100%; max-height: 180px; object-fit: contain; background: var(--color-stage); }
 
 .video { display: flex; gap: var(--space-4); padding: var(--space-3); align-items: stretch; }
 video {

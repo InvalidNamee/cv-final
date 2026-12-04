@@ -25,7 +25,8 @@ const values = useArtifactMatrices(() => props.compact ? {} : Object.fromEntries
 const mode = computed(() => props.config.rendererId)
 const data = computed(() => values.value.data)
 const options = computed(() => props.config.options ?? {})
-const series = computed(() => data.value && ['histogram', 'gray-curve', 'gray-table', 'gray-match'].includes(mode.value)
+const series = computed(() => data.value
+  && ['histogram', 'gray-curve', 'gray-table', 'gray-match', 'bow-histogram'].includes(mode.value)
   ? Array.from(data.value.values) : [])
 const before = computed(() => mode.value === 'histogram' && values.value.before ? Array.from(values.value.before.values) : [])
 const position = computed(() => data.value ? center(data.value, selection.pixel) : undefined)
@@ -34,10 +35,42 @@ const pixels = computed(() => data.value && position.value && mode.value === 'pi
 const points = computed(() => mode.value === 'keypoints' ? pointList(data.value) : [])
 const oldPoints = computed(() => mode.value === 'keypoints' ? pointList(values.value.before) : [])
 const oldPointKeys = computed(() => new Set(points.value.map(point => point.x + ':' + point.y)))
-const matrixRows = computed(() => data.value && ['matrix', 'heatmap'].includes(mode.value)
-  ? Array.from({ length: data.value.rows }, (_, y) => Array.from({ length: data.value!.cols }, (_, x) => valueAt(data.value!, x, y)))
-  : [])
-const maxWeight = computed(() => Math.max(...matrixRows.value.flat().map(Math.abs), 1e-8))
+const firstRow = ref(0)
+const firstColumn = ref(0)
+const rowLimit = 16
+const columnLimit = 32
+const tabular = computed(() => mode.value === 'heatmap' || mode.value === 'data-table')
+watch(data, () => { firstRow.value = 0; firstColumn.value = 0 })
+const windowStart = computed(() => ({
+  row: Math.max(0, Math.min((data.value?.rows ?? 1) - 1, Math.trunc(firstRow.value) || 0)),
+  column: Math.max(0, Math.min((data.value?.cols ?? 1) - 1, Math.trunc(firstColumn.value) || 0)),
+}))
+const matrixRows = computed(() => data.value && tabular.value
+  ? Array.from({ length: Math.min(rowLimit, data.value.rows - windowStart.value.row) }, (_, y) =>
+    Array.from({ length: Math.min(columnLimit, data.value!.cols - windowStart.value.column) }, (_, x) =>
+      valueAt(data.value!, x + windowStart.value.column, y + windowStart.value.row))) : [])
+const maxWeight = computed(() => matrixRows.value.reduce((maximum, row) =>
+  row.reduce((maximum, value) => Math.max(maximum, Math.abs(value)), maximum), 1e-8))
+const schema = computed(() => props.bindings.data ? props.store.read(props.bindings.data).schema : undefined)
+const columnNames = computed(() => {
+  if (Array.isArray(options.value.columns)) return options.value.columns.map(String)
+  switch (schema.value?.layout) {
+    case 'xy': return ['X', 'Y']
+    case 'xy-size-angle': return ['X', 'Y', '尺寸', '方向 °']
+    case 'components': return ['左边界', '上边界', '宽', '高', '面积']
+    case 'visual-word-assignments': return ['视觉词编号']
+    case 'cluster-labels': return ['聚类编号']
+    case 'min-max': return ['最小值', '最大值']
+    default: return []
+  }
+})
+const gaussianStats = computed(() => {
+  const image = data.value
+  if (!options.value.gaussian || !image) return
+  let sum = 0
+  for (let i = 0; i < image.values.length; i++) sum += image.values[i]
+  return { sum, center: valueAt(image, image.cols >> 1, image.rows >> 1) }
+})
 const width = 400
 const top = 14
 const bottom = 156
@@ -113,18 +146,32 @@ watch(() => selection.gray, gray => {
     <figcaption>{{ label }} <small v-if="provenance && !compact">{{ provenance }}</small></figcaption>
     <p v-if="compact" class="small muted">{{ ready ? '数据已就绪' : '待运行' }}</p>
     <p v-else-if="!data" class="small muted">{{ empty || '运行后查看' }}</p>
+    <p v-else-if="data.rows === 0" class="small muted">有效空结果（0 行）</p>
     <template v-else-if="matrixRows.length">
-      <table class="matrix" :aria-label="label">
-        <tbody><tr v-for="(row, y) in matrixRows" :key="y">
-          <td v-for="(value, x) in row" :key="x"
-            :style="mode === 'heatmap' ? { background: value < 0 ? 'rgba(126,79,163,' + Math.abs(value) / maxWeight * .55 + ')'
-              : 'rgba(203,111,55,' + value / maxWeight * .55 + ')' } : undefined">{{ numberText(value) }}</td>
-        </tr></tbody>
-      </table>
-      <p v-if="mode === 'heatmap'" class="small muted">紫色为负权重，暖色为正权重。色深表示绝对值。</p>
-      <p v-if="options.gaussian" class="small">
-        中心权重 {{ numberText(matrixRows[matrixRows.length >> 1][matrixRows.length >> 1]) }} · 权重和
-        {{ numberText(matrixRows.flat().reduce((sum, value) => sum + value, 0)) }}。以中心权重为 1 时，各格的相对权重等于该格除以中心权重。
+      <p class="small muted">{{ data.rows }} 行 × {{ data.cols }} 列</p>
+      <div v-if="data.rows > rowLimit || data.cols > columnLimit" class="coordinates">
+        <label v-if="data.rows > rowLimit">起始行 <input v-model.number="firstRow" type="number" min="0" :max="data.rows - 1"></label>
+        <label v-if="data.cols > columnLimit">起始列 <input v-model.number="firstColumn" type="number" min="0" :max="data.cols - 1"></label>
+        <span>行 {{ windowStart.row }}–{{ windowStart.row + matrixRows.length - 1 }} · 列 {{ windowStart.column }}–{{ windowStart.column + matrixRows[0].length - 1 }}</span>
+      </div>
+      <div class="matrix-window">
+        <table class="matrix" :aria-label="label">
+          <thead><tr><th scope="col">{{ schema?.layout === 'visual-word-assignments' ? '描述子' : '行' }}</th>
+            <th v-for="(_, x) in matrixRows[0]" :key="x" scope="col">{{ columnNames[x + windowStart.column] ?? (x + windowStart.column) }}</th>
+          </tr></thead>
+          <tbody><tr v-for="(row, y) in matrixRows" :key="y">
+            <th scope="row">{{ y + windowStart.row }}</th>
+            <td v-for="(value, x) in row" :key="x"
+              :title="'行 ' + (y + windowStart.row) + '，列 ' + (x + windowStart.column) + '：' + value"
+              :style="mode === 'heatmap' ? { background: value < 0 ? 'rgba(126,79,163,' + Math.abs(value) / maxWeight * .55 + ')'
+                : 'rgba(203,111,55,' + value / maxWeight * .55 + ')' } : undefined">{{ numberText(value) }}</td>
+          </tr></tbody>
+        </table>
+      </div>
+      <p v-if="mode === 'heatmap'" class="small muted">紫色为负值，暖色为正值。色深按当前窗口绝对值缩放，单元格保留实际数值。</p>
+      <p v-if="gaussianStats" class="small">
+        中心权重 {{ numberText(gaussianStats.center) }} · 权重和
+        {{ numberText(gaussianStats.sum) }}。以中心权重为 1 时，各格的相对权重等于该格除以中心权重。
       </p>
     </template>
     <template v-else-if="mode === 'pixel-grid' || mode === 'pixel-row'">
@@ -162,6 +209,18 @@ watch(() => selection.gray, gray => {
         <circle v-if="selection.pixel" :cx="selection.pixel.x" :cy="selection.pixel.y" r="4" fill="none" stroke="currentColor" />
       </svg>
       <p v-if="selection.pixel" class="small">当前坐标 ({{ selection.pixel.x }}, {{ selection.pixel.y }})</p>
+    </template>
+    <template v-else-if="mode === 'bow-histogram' && series.length">
+      <p>视觉词 {{ series.length }} 个 · 描述子总数
+        {{ series.reduce((total, value) => total + value, 0) }}</p>
+      <svg viewBox="0 0 400 182" role="img" aria-label="词袋直方图">
+        <path :d="'M' + left + ',' + top + 'V' + bottom + 'H' + right" class="axis" />
+        <rect v-for="(value, i) in series" :key="i" :x="scaleX(i, series.length) - 3"
+          :y="scaleY(value)" :width="Math.max(2, (right - left) / Math.max(1, series.length) - 4)"
+          :height="bottom - scaleY(value)" fill="#2e7066" />
+        <text x="2" y="23">{{ numberText(maxY) }}</text><text x="2" y="156">0</text>
+        <text x="28" y="176">词 0</text><text x="350" y="176">词 {{ series.length - 1 }}</text>
+      </svg>
     </template>
     <template v-else-if="series.length">
       <div class="coordinates">
@@ -253,6 +312,7 @@ input { width: 4.5rem; }
 table { border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .8rem; }
 th, td { padding: .2rem .35rem; border: 1px solid var(--color-border, #d9cfc0); text-align: right; }
 .value-table { position: relative; overflow: auto; max-height: 13rem; }
+.matrix-window { overflow: auto; max-height: 24rem; }
 .value-table table { width: 100%; }
 .current { background: #f4cfb5; }
 .prefix:not(.current) { background: #f8eee3; }

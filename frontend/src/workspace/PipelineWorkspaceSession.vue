@@ -19,14 +19,16 @@ import { createParameterStore, restoreParameterStore, type ParameterField } from
 import { projectPipeline } from '../core/pipeline/projection'
 import { checkSample, type ResolvedPipeline } from '../core/pipeline/resolve'
 import type { ExecutionRun } from '../core/schema/execution'
-import type { SampleResource } from '../core/schema/sample'
+import type { Category, CategoryGroup, SampleResource } from '../core/schema/sample'
 import PipelineDataView from './PipelineDataView.vue'
 import { provideArtifactSelection } from './artifactSelection'
 import { matrix, valueAt } from './artifactValues'
 import PipelineGraph from './PipelineGraph.vue'
-import OperationInspector from './OperationInspector.vue'
-import HistoricalRunView from './HistoricalRunView.vue'
-import PipelineHistory from './PipelineHistory.vue'
+import GlobalControls from './GlobalControls.vue'
+import StepExplanation from './StepExplanation.vue'
+import CacheManagement from './CacheManagement.vue'
+import UserSampleLibrary from '../features/media-input/UserSampleLibrary.vue'
+import { cacheGeneration, onCacheCleared } from '../core/data/experimentCache'
 
 import type { WorkspaceProps } from './workspaceProps'
 
@@ -49,18 +51,50 @@ onMounted(() => {
   breakpoint?.addEventListener('change', resize)
   resize()
 })
-const tree = computed<TreeNode[]>(() => [...props.registry.categories.values()].map(category => ({
-  key: category.id, label: category.name, selectable: false,
-  children: category.algorithmIds.flatMap(id => {
+function algorithmLeaves(category: Category, group: CategoryGroup): TreeNode[] {
+  return group.algorithmIds.flatMap(id => {
     const entry = props.registry.algorithm(id)
-    const compatible = category.id !== props.categoryId || !source.value
+    const allowed = category.id !== props.categoryId || !source.value
       || props.registry.compatibleAlgorithms(source.value.sample, category.id).some(candidate => candidate.id === id)
-    return entry ? [{ key: category.id + ':' + id, label: entry.name + (compatible ? '' : '（需换素材）'),
-      data: { categoryId: category.id, algorithmId: id } }] : []
-  }),
-})))
-const expandedCategories = ref<Record<string, boolean>>(Object.fromEntries([...props.registry.categories.keys()].map(id => [id, true])))
-const selectedAlgorithm = computed(() => ({ [props.categoryId + ':' + props.algorithmId]: true }))
+    return entry ? [{
+      key: category.id + ':' + group.id + ':' + id,
+      label: entry.name + (allowed ? '' : '（需换素材）'),
+      data: { categoryId: category.id, algorithmId: id },
+    }] : []
+  })
+}
+function groupNode(category: Category, group: CategoryGroup): TreeNode {
+  return {
+    key: category.id + ':' + group.id, label: group.name, selectable: false,
+    children: algorithmLeaves(category, group),
+  }
+}
+const tree = computed<TreeNode[]>(() => {
+  const categories = props.categoryId
+    ? [props.registry.categories.get(props.categoryId)].filter((item): item is Category => !!item)
+    : [...props.registry.categories.values()]
+  if (props.categoryId) return categories.flatMap(category => category.groups.map(group => groupNode(category, group)))
+  return categories.map(category => ({
+    key: category.id, label: category.name, selectable: false,
+    children: category.groups.map(group => groupNode(category, group)),
+  }))
+})
+const expandedGroups = ref<Record<string, boolean>>(Object.fromEntries(
+  (props.categoryId ? [props.registry.categories.get(props.categoryId)] : [...props.registry.categories.values()])
+    .filter((category): category is Category => !!category)
+    .flatMap(category => [category.id, ...category.groups.map(group => category.id + ':' + group.id)])
+    .map(key => [key, true])))
+const selectedAlgorithm = computed(() => {
+  const selected: Record<string, boolean> = {}
+  const categories = props.categoryId
+    ? [props.registry.categories.get(props.categoryId)]
+    : [...props.registry.categories.values()]
+  for (const category of categories) {
+    const group = category?.groups.find(item => item.algorithmIds.includes(props.algorithmId))
+    if (category && group) selected[category.id + ':' + group.id + ':' + props.algorithmId] = true
+  }
+  return selected
+})
 function selectAlgorithm(node: TreeNode) {
   if (!node.data) return
   drawer.value = undefined
@@ -75,16 +109,17 @@ const revision = ref(0)
 const mediaReset = ref(0)
 const restoringMedia = ref(false)
 let selectionRevision = 0
+let selectionSave: Promise<unknown> | undefined
 const savedSamples = shallowRef<readonly SavedSample[]>([])
 const saveIssue = ref('')
 const restoreIssue = ref('')
 const journalIssue = ref('')
-const historyOpen = ref(false)
-const historyRevision = ref(0)
+const cacheOpen = ref(false)
+const stateRevision = ref(0)
 const journal = props.database && props.artifactCodec
   ? createRunJournal(props.database, props.artifactCodec, () => {
     journalIssue.value = '部分实验数据仅在当前页面可用，刷新后可能丢失'
-  }, () => { historyRevision.value++ }, props.categoryId) : undefined
+  }, () => { stateRevision.value++ }, props.categoryId) : undefined
 const categorySamples = props.database && props.categoryId
   ? createCategorySamples(props.database, props.categoryId) : undefined
 
@@ -135,30 +170,13 @@ function belongsTo(field: ParameterField, id?: string) {
   const bindings = algorithm?.parameterBindings?.[field.spec.id]
   return bindings?.length ? bindings.some(binding => binding.operationNodeId === id) : !id
 }
-const inspectedFields = computed(() => fields.filter(field => belongsTo(field, selectedOperation.value?.id)))
 const nextSteps = ref<string[]>(plan?.sequence.map(operation => operation.node.id) ?? [])
 let explicitStep = false
 let recovery: AbortController | undefined
 const restored = shallowRef<SavedRun>()
 const statusLabels = { succeeded: '成功', failed: '失败', cancelled: '已取消', interrupted: '已中断', running: '运行中', partial: '部分完成' }
-const displayDetails = ref(false)
-const pinned = ref<string[]>([])
-const records = shallowRef<SavedRun[]>([])
-const historyCompare = shallowRef<{ first: SavedRun | 'current'; second: SavedRun }>()
-const last = computed(() => records.value.find(record => record.sampleId === source.value?.sample.id
-  && (record.categoryId === undefined || record.categoryId === props.categoryId)))
-let historyRequest = 0
-watch(() => [source.value?.sample.id, historyRevision.value], async () => {
-  const request = ++historyRequest
-  if (!journal) return
-  const list = await journal.list(props.algorithmId)
-  if (request === historyRequest) records.value = list
-}, { immediate: true })
-
 function selectNode(id: string) {
   selectedId.value = id
-  displayDetails.value = true
-  historyCompare.value = undefined
   const start = selectedOperation.value?.id ?? plan?.sequence[0]?.node.id
   if (plan && start) {
     explicitStep = true
@@ -169,20 +187,10 @@ const detailNodes = computed(() => selectedData.value
   ? [{ port: '数据', data: selectedData.value }]
   : [...(selectedOperation.value?.inputs.map(entry => ({ ...entry, port: '输入 · ' + entry.port })) ?? []),
     ...(selectedOperation.value?.outputs.map(entry => ({ ...entry, port: '输出 · ' + entry.port })) ?? [])])
-const displayedNodes = computed(() => pinned.value.length === 2
-  ? pinned.value.flatMap(id => { const data = plan?.data.get(id); return data ? [{ port: '对比', data }] : [] })
-  : detailNodes.value)
-function pinNode(id: string) {
-  if (pinned.value.includes(id)) pinned.value = pinned.value.filter(previous => previous !== id)
-  else pinned.value = [...pinned.value.slice(-1), id]
-}
-
 function clearRun() {
   manager?.clear()
   restored.value = undefined
   explicitStep = false
-  historyCompare.value = undefined
-  pinned.value = []
   const initial = plan?.sequence[0]?.node.id
   if (initial) nextSteps.value = plan!.sequence.map(operation => operation.node.id)
 }
@@ -222,7 +230,7 @@ const sampleIssue = computed(() => {
   if (!source.value) return ''
   return sampleIssues.value[0]?.split('：').at(-1) ?? ''
 })
-const error = computed(() => definitionError || sampleIssue.value || currentRun.value?.error)
+const error = computed(() => definitionError || restoreIssue.value || sampleIssue.value || currentRun.value?.error)
 
 async function recoverPipeline(input: RunInput, inputArtifacts: Readonly<Record<string, string>>, signal: AbortSignal) {
   if (!plan || !manager || !journal || !props.database || !props.artifactCodec || sampleIssues.value.length) return
@@ -240,7 +248,8 @@ async function recoverPipeline(input: RunInput, inputArtifacts: Readonly<Record<
     }
     const { run, identities } = await restoreRun(plan, input, candidate.snapshot, saved, props.database, props.artifactCodec,
       store, inputArtifacts, signal)
-    if (signal.aborted) {
+    const generation = await cacheGeneration(props.database, props.algorithmId)
+    if (signal.aborted || (saved.generation ?? 0) !== generation) {
       store.release(run.id)
       return
     }
@@ -276,6 +285,8 @@ async function restoreMedia(id?: string) {
   try {
     const last = await categorySamples.get(id)
     if (!last || request !== selectionRevision) return
+    const issues = checkSample(algorithm.sampleContract, last.sample, props.registry.sampleConstraints)
+    if (issues.length) { restoreIssue.value = issues[0]; return }
     clearRun()
     const previous = source.value
     const owner = store.createOwner('sample')
@@ -359,7 +370,8 @@ function selectMedia(role: string, selection: MediaSelection | null) {
   if (previous) store.release(previous.owner)
   if (source.value && !sampleIssues.value.length) mediaOpen.value = false
   if (categorySamples && selection && source.value && !sampleIssues.value.length) {
-    void categorySamples.save(archiveSample(source.value, store)).then(async () => {
+    selectionSave = categorySamples.save(archiveSample(source.value, store)).then(async saved => {
+      if (request === selectionRevision && source.value) source.value = { ...source.value, sample: { ...source.value.sample, id: saved.id } }
       await refreshSamples()
       if (request === selectionRevision) saveIssue.value = ''
     }).catch(() => {
@@ -386,8 +398,6 @@ function changeParameter(field: ParameterField, value: unknown) {
   parameters?.set(field.spec.id, value, field.operationId)
   revision.value++
   manager?.clear()
-  historyCompare.value = undefined
-  pinned.value = []
   if (!explicitStep) nextSteps.value = plan?.sequence.map(operation => operation.node.id) ?? []
   const policy = field.spec.updatePolicy ?? 'manual'
   if (policy === 'manual' || parameterIssue.value
@@ -413,25 +423,39 @@ function fieldId(field: ParameterField) {
 
 async function run(operationId?: string) {
   cancelPendingUpdate()
+  const request = selectionRevision
+  const edited = revision.value
+  await selectionSave
+  if (request !== selectionRevision || edited !== revision.value) return
   if (!plan || !manager || !parameters || !source.value || restoringMedia.value
       || running.value || sampleIssues.value.length || parameterIssue.value) return
   recovery?.abort()
   restored.value = undefined
   const snapshot = parameters.snapshot()
   submittedManual = new Map(manualFields.map(field => [field, readParameter(field)]))
-  historyCompare.value = undefined
-  if (!operationId) displayDetails.value = false
   const outcome = await manager.start(plan, source.value, snapshot, operationId)
   if (operationId && currentRun.value?.id === outcome.id && outcome.operationStates[operationId]?.status === 'succeeded') {
     nextSteps.value = nextSteps.value.slice(1)
     selectedId.value = operationId
-    displayDetails.value = outcome.status !== 'succeeded'
   }
 }
 
-onBeforeUnmount(() => {
+const cacheAlgorithms = [...new Set([...props.registry.categories.values()].flatMap(category => category.algorithmIds))]
+  .flatMap(id => { const value = props.registry.algorithm(id); return value ? [{ id, name: value.name }] : [] })
+const unsubscribeCache = props.database ? onCacheCleared(props.database, ({ ids }) => {
+  if (!ids.includes(props.algorithmId)) return
   recovery?.abort()
-  historyRequest++
+  cancelPendingUpdate()
+  clearRun()
+  journalIssue.value = ''
+}) : undefined
+function sampleCompatibility(sample: SavedSample) {
+  return algorithm ? checkSample(algorithm.sampleContract, sample, props.registry.sampleConstraints)[0] : '无可用算法'
+}
+
+onBeforeUnmount(() => {
+  unsubscribeCache?.()
+  recovery?.abort()
   breakpoint?.removeEventListener('change', resize)
   selectionRevision++
   cancelPendingUpdate()
@@ -451,144 +475,96 @@ onBeforeUnmount(() => {
         <Button label="重置参数" size="small" text :disabled="!parameters" @click="resetParameters" />
       </template>
       <template #end>
+        <Button v-if="database" label="缓存管理" size="small" text @click="cacheOpen = true" />
         <Button v-if="narrow" label="算法" size="small" text @click="drawer = 'library'" />
-        <Button v-if="narrow" label="检查器" size="small" text @click="drawer = 'inspector'" />
+        <Button v-if="narrow" label="全局控件" size="small" text @click="drawer = 'inspector'" />
         <span class="muted small">{{ currentRun?.executorLabel ?? executor?.label }}</span>
       </template>
     </Toolbar>
-
+    <Dialog v-model:visible="cacheOpen" modal header="缓存管理" :style="{ width: 'min(46rem, 94vw)' }">
+      <CacheManagement v-if="database && cacheOpen" :database="database" :algorithms="cacheAlgorithms" />
+    </Dialog>
     <Dialog v-model:visible="mediaOpen" modal header="选择素材" class="workspace-media"
-      :style="{ width: 'min(42rem, 92vw)' }" @after-hide="sampleButton?.querySelector('button')?.focus()">
+      :style="{ width: 'min(52rem, 94vw)' }" @after-hide="sampleButton?.querySelector('button')?.focus()">
       <section v-for="input in mediaInputs" :key="input.name">
         <h2 v-if="mediaInputs.length > 1" class="section-title">{{ input.name }}</h2>
-        <MediaInput retain-selection :preferred-sample-ids="algorithm?.defaultSampleIds"
+        <MediaInput retain-selection :category-id="categoryId" :demo-sample-ids="registry.categories.get(categoryId ?? '')?.demoSampleIds"
+          :preferred-sample-ids="algorithm?.defaultSampleIds"
           :selected-label="source?.sample.resources.find(resource => resource.role === input.name)?.metadata.label as string | undefined"
           :selection-reset="mediaReset" @select="selectMedia(input.name, $event)" />
       </section>
-      <label v-if="savedSamples.length" class="small">
-        已保存素材
-        <select aria-label="已保存素材" :value="source?.sample.id ?? ''"
-          @change="restoreMedia(($event.target as HTMLSelectElement).value)">
-          <option value="" disabled>选择素材</option>
-          <option v-for="sample in savedSamples" :key="sample.id" :value="sample.id">{{ sample.name }}</option>
-        </select>
-      </label>
+      <UserSampleLibrary v-if="database" :database="database" :category-id="categoryId" :selected-id="source?.sample.id"
+        :compatible="sampleCompatibility" :refresh-key="stateRevision + savedSamples.length" @choose="restoreMedia" />
     </Dialog>
-
     <div class="workspace-layout" :class="{ 'library-collapsed': !libraryOpen, 'inspector-collapsed': !inspectorOpen, narrow }">
       <aside v-if="!narrow" class="panel work-library" aria-label="算法栏">
         <Button :label="libraryOpen ? '收起算法栏' : '展开算法栏'" size="small" text :aria-expanded="libraryOpen" @click="libraryOpen = !libraryOpen" />
-        <Tree v-if="libraryOpen" v-model:expanded-keys="expandedCategories" :selection-keys="selectedAlgorithm"
+        <Tree v-if="libraryOpen" v-model:expanded-keys="expandedGroups" :selection-keys="selectedAlgorithm"
           :value="tree" selection-mode="single" @node-select="selectAlgorithm" />
       </aside>
-
       <div class="output">
-        <header class="heading">
-          <h1 class="page-title">{{ algorithm?.name ?? '实验工作区' }}</h1>
-          <Button v-if="displayDetails || historyCompare" label="结果概览" size="small" text
-            @click="displayDetails = false; historyCompare = undefined" />
-        </header>
+        <h1 class="page-title">{{ algorithm?.name ?? '实验工作区' }}</h1>
         <Message v-if="error" severity="error" size="small" role="alert">{{ error }}</Message>
         <PipelineGraph v-if="projection" :projection="projection" :registry="registry" :store="store" :refs="refs"
           :selected="selectedId" :cursor="nextSteps[0]" :states="currentRun?.operationStates" @select="selectNode" />
         <p v-if="saveIssue || restoreIssue || journalIssue" role="status" class="small">{{ restoreIssue || saveIssue || journalIssue }}</p>
-        <p class="muted small" aria-live="polite">
-          {{ restored ? '已恢复的运行 · 原状态：' + statusLabels[restored.status] : running ? '正在处理…' : result ? '处理完成' : error ? '处理未完成' :
-            currentRun?.status === 'partial' ? '部分完成' : source ? '待运行' : '请选择图像或选取视频帧' }}
-        </p>
-
-        <section v-if="projection && (!displayDetails || historyCompare)" class="panel comparison"
-          :aria-label="presentation?.comparisonLabel ?? '输入与结果'">
-          <div v-if="historyCompare && database && artifactCodec" class="run-comparison comparison-images">
-            <HistoricalRunView v-if="historyCompare.first !== 'current'" :run="historyCompare.first" :registry="registry"
-              :database="database" :codec="artifactCodec" />
-            <div v-else class="current-comparison">
-              <h2 class="section-title">当前结果 · {{ result?.sampleName }}</h2>
-              <p v-if="result && fields.length" class="small">
-                <span v-for="field in fields" :key="fieldId(field)">{{ field.operationLabel }} {{ field.spec.label }}
-                  {{ field.operationId ? result.operationParameters[field.operationId]?.[field.spec.id] : result.parameters[field.spec.id] }} · </span>
-              </p>
-              <PipelineDataView v-for="node in [...projection.inputs, ...projection.outputs]" :key="node.id" :node="node"
-                :store="store" :registry="registry" :refs="refs" />
+        <p class="muted small" aria-live="polite">{{ restored ? '已恢复当前状态 · ' + statusLabels[restored.status] : running ? '正在处理…' : result ? '处理完成' : error ? '处理未完成' : currentRun?.status === 'partial' ? '部分完成' : source ? '待运行' : '请选择图像或选取视频帧' }}</p>
+        <section v-if="selectedStep || detailNodes.length" class="panel step-detail" aria-label="步骤详情">
+          <h2 class="section-title">{{ selectedData?.label ?? selectedOperation?.label ?? '步骤讲解' }}</h2>
+          <StepExplanation v-if="selectedStep" :step="selectedStep" :values="inspectedValues" :registry="registry" :store="store" :refs="refs" />
+          <div class="detail-images">
+            <div v-for="entry in detailNodes" :key="entry.port + ':' + entry.data.id">
+              <p class="small muted">{{ entry.port }}</p>
+              <PipelineDataView :node="entry.data" :registry="registry" :store="store" :refs="refs" show-provenance
+                :parameter-values="inspectedValues" :empty="projection?.producers[entry.data.id] ? '待运行 · ' + projection?.graph.find(op => op.id === projection?.producers[entry.data.id])?.label : undefined" />
             </div>
-            <HistoricalRunView :run="historyCompare.second" :registry="registry" :database="database" :codec="artifactCodec" />
           </div>
-          <div v-else class="comparison-images">
+        </section>
+        <section v-if="projection" class="panel comparison" :aria-label="presentation?.comparisonLabel ?? '当前输入与结果'">
+          <h2 class="section-title">当前输入与结果</h2>
+          <div class="comparison-images">
             <PipelineDataView v-for="node in [...projection.inputs, ...projection.outputs]" :key="node.id" :node="node"
               :store="store" :registry="registry" :refs="refs" />
           </div>
-          <p v-if="result && !historyCompare" class="muted small result-info">
-            {{ result.sampleName }}<template v-for="field in fields" :key="fieldId(field)"> · {{ field.spec.label }}
-              {{ field.operationId ? result.operationParameters[field.operationId]?.[field.spec.id] : result.parameters[field.spec.id] }}
-            </template> · {{ result.executorLabel }}
-          </p>
-        </section>
-
-        <section v-if="displayDetails && !historyCompare" class="panel step-detail" aria-label="步骤详情">
-          <div class="heading">
-            <h2 class="section-title">{{ pinned.length === 2 ? '节点对比' : (selectedData?.label ?? selectedOperation?.label) }}</h2>
-            <Button v-if="pinned.length" label="清除节点对比" text size="small" @click="pinned = []" />
-          </div>
-          <div class="detail-images">
-            <div v-for="entry in displayedNodes" :key="entry.port + ':' + entry.data.id">
-              <p class="small muted">{{ entry.port }}</p>
-              <PipelineDataView :node="entry.data" :registry="registry" :store="store" :refs="refs" show-provenance
-                :parameter-values="inspectedValues" :empty="projection?.producers[entry.data.id]
-                  ? '待运行 · ' + projection?.graph.find(op => op.id === projection?.producers[entry.data.id])?.label : undefined" />
-              <Button v-if="refs[entry.data.id] && entry.data.renderers.length && pinned.length < 2"
-                :label="pinned.includes(entry.data.id) ? '移出对比' : '加入对比'" size="small" text @click="pinNode(entry.data.id)" />
-            </div>
-          </div>
+          <p v-if="result" class="muted small result-info">{{ result.sampleName }}<template v-for="field in fields" :key="fieldId(field)"> · {{ field.spec.label }} {{ field.operationId ? result.operationParameters[field.operationId]?.[field.spec.id] : result.parameters[field.spec.id] }}</template> · {{ result.executorLabel }}</p>
         </section>
       </div>
-
-      <aside v-if="!narrow" class="panel work-inspector" aria-label="检查器">
-        <Button :label="inspectorOpen ? '收起检查器' : '展开检查器'" size="small" text :aria-expanded="inspectorOpen" @click="inspectorOpen = !inspectorOpen" />
-        <OperationInspector v-if="inspectorOpen" :operation="selectedOperation" :data="selectedData" :step="selectedStep"
-          :fields="inspectedFields" :read="readParameter" :field-id="fieldId" :values="inspectedValues" :registry="registry"
-          :store="store" :refs="refs" :hint="presentation?.parameterHint ?? parameterIssue" :invalid="!!parameterIssue" @change="changeParameter" />
+      <aside v-if="!narrow" class="panel work-inspector" aria-label="全局简介与控件">
+        <Button :label="inspectorOpen ? '收起全局控件' : '展开全局控件'" size="small" text :aria-expanded="inspectorOpen" @click="inspectorOpen = !inspectorOpen" />
+        <GlobalControls v-if="inspectorOpen" :algorithm="algorithm" :projection="projection" :fields="fields" :revision="revision"
+          :read="readParameter" :field-id="fieldId" :registry="registry" :store="store" :refs="refs"
+          :executor-label="executor?.label" :hint="presentation?.parameterHint ?? parameterIssue" :invalid="!!parameterIssue" @change="changeParameter" />
       </aside>
     </div>
-
-    <Drawer v-if="narrow" :visible="!!drawer" :header="drawer === 'library' ? '算法' : '检查器'"
+    <Drawer v-if="narrow" :visible="!!drawer" :header="drawer === 'library' ? '算法' : '全局简介与控件'"
       :position="drawer === 'library' ? 'left' : 'right'" @update:visible="drawer = undefined">
-      <Tree v-if="drawer === 'library'" v-model:expanded-keys="expandedCategories" :selection-keys="selectedAlgorithm"
-        :value="tree" selection-mode="single" @node-select="selectAlgorithm" />
-      <OperationInspector v-else :operation="selectedOperation" :data="selectedData" :step="selectedStep"
-        :fields="inspectedFields" :read="readParameter" :field-id="fieldId" :values="inspectedValues" :registry="registry"
-        :store="store" :refs="refs" :hint="presentation?.parameterHint ?? parameterIssue" :invalid="!!parameterIssue" @change="changeParameter" />
+      <Tree v-if="drawer === 'library'" v-model:expanded-keys="expandedGroups" :selection-keys="selectedAlgorithm" :value="tree" selection-mode="single" @node-select="selectAlgorithm" />
+      <GlobalControls v-else :algorithm="algorithm" :projection="projection" :fields="fields" :revision="revision" :read="readParameter"
+        :field-id="fieldId" :registry="registry" :store="store" :refs="refs" :executor-label="executor?.label"
+        :hint="presentation?.parameterHint ?? parameterIssue" :invalid="!!parameterIssue" @change="changeParameter" />
     </Drawer>
-
-    <div v-if="journal" class="work-history">
-      <Button :label="historyOpen ? '关闭历史' : '运行历史'" outlined size="small" :aria-expanded="historyOpen"
-        @click="historyOpen = !historyOpen; if (!historyOpen) historyCompare = undefined" />
-      <PipelineHistory v-if="historyOpen && database && artifactCodec" :records="records" :latest-id="last?.id"
-        :has-current="!!result" :registry="registry" :database="database" :codec="artifactCodec" @compare="historyCompare = $event" />
-    </div>
   </main>
 </template>
 
 <style scoped>
-.pipeline-workspace { max-width: 1480px; padding: var(--space-3) var(--space-4); }
+.pipeline-workspace { max-width: 1800px; padding: var(--space-3) var(--space-4); }
 .work-toolbar { margin-bottom: var(--space-3); padding: var(--space-2); }
 .work-toolbar :deep(.p-toolbar-start), .work-toolbar :deep(.p-toolbar-end) { flex-wrap: wrap; gap: var(--space-2); }
-.workspace-layout { display: grid; grid-template-columns: var(--library, 190px) minmax(0, 1fr) var(--inspector, 275px); gap: var(--space-2); align-items: start; }
+.workspace-layout { display: grid; grid-template-columns: var(--library, 190px) minmax(0, 1fr) var(--inspector, 285px); gap: var(--space-3); align-items: start; }
 .library-collapsed { --library: 44px; }
 .inspector-collapsed { --inspector: 44px; }
 .work-library, .work-inspector { padding: var(--space-2); min-width: 0; }
-.work-inspector { max-height: 72dvh; overflow: auto; }
+.work-inspector { max-height: 78dvh; overflow: auto; position: sticky; top: calc(var(--nav-height) + 1rem); }
 .work-library :deep(.p-tree) { padding: 0; }
 .work-library :deep(.p-tree-node-content) { padding-inline: var(--space-1); }
-.output { display: grid; gap: var(--space-2); min-width: 0; }
-.heading { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
-.comparison, .step-detail { display: grid; gap: var(--space-2); padding: var(--space-3); min-width: 0; }
-.comparison-images, .detail-images { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
-.current-comparison { display: grid; gap: var(--space-2); }
-.detail-images { --preview-height: clamp(100px, 21dvh, 185px); }
-.work-history { display: grid; gap: var(--space-2); margin-top: var(--space-3); justify-items: start; }
-.work-history :deep(.pipeline-history) { width: 100%; }
+.output { display: grid; gap: var(--space-3); min-width: 0; }
+.comparison, .step-detail { display: grid; gap: var(--space-3); padding: var(--space-3); min-width: 0; }
+.comparison-images, .detail-images { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); min-width: 0; }
+.detail-images > div { min-width: 0; }
+.detail-images { --preview-height: clamp(100px, 24dvh, 240px); }
 @media (max-width: 800px) {
   .workspace-layout { grid-template-columns: minmax(0, 1fr); }
   .pipeline-workspace { padding-inline: var(--space-2); }
+  .comparison-images, .detail-images { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

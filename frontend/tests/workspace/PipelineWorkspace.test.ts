@@ -3,12 +3,14 @@ import PrimeVue from 'primevue/config'
 import InputNumber from 'primevue/inputnumber'
 import SelectButton from 'primevue/selectbutton'
 import Slider from 'primevue/slider'
+import Tree from 'primevue/tree'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Component } from 'vue'
 import { canny } from '../../src/algorithms/edge-detection/canny'
 import { pipelineRegistrations } from '../../src/app/pipelineRegistry'
 import type { OperationCall, OperationImplementation } from '../../src/core/execution/contracts'
 import type { Algorithm, DataNode, Edge } from '../../src/core/schema/pipeline'
+import { defineCategory } from '../../src/core/schema/sample'
 import { createPipelineRegistry, type RuntimeRegistry } from '../../src/core/pipeline/registry'
 import { OPENCV_ENVIRONMENT } from '../../src/executors/opencv/spec'
 import { gray, rgba } from '../../src/operations/opencv/definitions'
@@ -46,21 +48,24 @@ function setup(registry: RuntimeRegistry<Component> = testCannyRegistry(), algor
   return { wrapper, button, select, setLow }
 }
 
-test('滑动条和精确输入编辑同一个阈值，颜色与双阈值操作一致', async () => {
+test('全局控件的滑动条和精确输入编辑同一阈值，提交值绑定到双阈值操作', async () => {
   const invoke = vi.fn(outputBlobs)
   const { wrapper, button, select, setLow } = setup(testCannyRegistry(canny, invoke))
   const run = button('运行全部')
   expect(run.attributes('disabled')).toBeDefined()
   await select()
   const slider = wrapper.getComponent(Slider)
+  expect(wrapper.get('.global-controls').findAllComponents(InputNumber)).toHaveLength(2)
+  expect(wrapper.get('.global-controls').findAll('.field > label').map(label => label.text())).toEqual(['低阈值', '高阈值'])
   expect(slider.props()).toMatchObject({ min: 0, max: 255, step: 1 })
   slider.vm.$emit('update:modelValue', 80)
   await wrapper.vm.$nextTick()
   expect(wrapper.getComponent(InputNumber).props('modelValue')).toBe(80)
   await setLow(90)
   expect(slider.props('modelValue')).toBe(90)
-  const color = wrapper.get('.operation-item:has([data-operation="classify-edges"])').attributes('style')
-  expect(wrapper.get('.inspector-fields').attributes('style')).toBe(color)
+  await button('灰度化').trigger('click')
+  expect(wrapper.getComponent(InputNumber).props('modelValue')).toBe(90)
+  expect(wrapper.get('.global-controls').findAllComponents(InputNumber)).toHaveLength(2)
   await run.trigger('click')
   await flushPromises()
   expect(wrapper.findAll('.comparison img').map(item => item.attributes('alt'))).toEqual(['原图', '边缘图'])
@@ -76,7 +81,7 @@ test('滑动条和精确输入编辑同一个阈值，颜色与双阈值操作�
   wrapper.unmount()
 })
 
-test('真实节点展开并按输入输出端口直接选择两个预览对比', async () => {
+test('节点详情在画布下方呈现端口和讲解，仅保留当前输入与结果对照', async () => {
   const invoke = vi.fn(outputBlobs)
   const { wrapper, button, select } = setup(testCannyRegistry(canny, invoke))
   await select()
@@ -86,12 +91,19 @@ test('真实节点展开并按输入输出端口直接选择两个预览对比',
   expect(wrapper.get('.step-detail').text()).toContain('输入 · gradient-x')
   expect(wrapper.get('.step-detail').text()).toContain('输出 · angle')
   expect(wrapper.get('.step-detail').text()).toContain('单位 °')
-  expect(wrapper.find('.inspector-fields .katex').exists()).toBe(true)
-  await wrapper.findAll('.step-detail button[aria-label="加入对比"]')[0].trigger('click')
-  await wrapper.findAll('.step-detail button[aria-label="加入对比"]')[0].trigger('click')
-  expect(wrapper.get('.step-detail h2').text()).toBe('节点对比')
-  await flushPromises()
-  expect(wrapper.findAll('.step-detail img')).toHaveLength(2)
+  expect(wrapper.find('.step-detail [aria-label="步骤讲解"] .katex').exists()).toBe(true)
+  expect(wrapper.find('.work-inspector .katex').exists()).toBe(false)
+  expect(wrapper.find('.work-inspector pre').exists()).toBe(false)
+  expect(wrapper.find('button[aria-label="加入对比"]').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('节点对比')
+  expect(wrapper.text()).not.toContain('运行历史')
+  expect(wrapper.findAll('.comparison')).toHaveLength(1)
+  expect(wrapper.get('.comparison h2').text()).toBe('当前输入与结果')
+  expect(wrapper.findAll('.comparison img').map(item => item.attributes('alt'))).toEqual(['原图', '边缘图'])
+  const graph = wrapper.get('.pipeline').element
+  const detail = wrapper.get('.step-detail').element
+  expect(graph.compareDocumentPosition(detail) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(detail.compareDocumentPosition(wrapper.get('.comparison').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(invoke).toHaveBeenCalledTimes(7)
   wrapper.unmount()
 })
@@ -150,20 +162,28 @@ const twoBlurs: Algorithm = {
 test('同一工作台切换到双高斯，少量选项直接展开，逐步运行按真实依赖推进', async () => {
   const invoke = vi.fn(outputBlobs)
   const config = { ...pipelineRegistrations, algorithms: [canny, twoBlurs],
-    categories: [...(pipelineRegistrations.categories ?? []), { id: 'filter', name: '滤波', sampleContract: canny.sampleContract,
-      algorithmIds: [twoBlurs.id], semanticTags: [] }],
+    categories: [...(pipelineRegistrations.categories ?? []), defineCategory({
+      id: 'filter', name: '滤波', sampleContract: canny.sampleContract, semanticTags: [],
+      groups: [{ id: 'custom', name: '滤波', algorithmIds: [twoBlurs.id] }],
+    })],
     executors: [...testCannyRegistry(canny, invoke).executors.values()],
   }
-  const { wrapper, button, select } = setup(createPipelineRegistry(config))
+  const { wrapper, button, select } = setup(createPipelineRegistry(config), 'canny', 'filter')
   const algorithm = wrapper.findAll('[role="treeitem"]').find(item => item.text() === '两次平滑')!
   await algorithm.get('.p-tree-node-content').trigger('click')
   expect(wrapper.get('h1').text()).toBe('两次平滑')
   await select()
   await button('后一次').trigger('click')
   expect(invoke).not.toHaveBeenCalled()
-  expect(wrapper.getComponent(SelectButton).props('options')).toEqual([3, 5, 7].map(value => ({ value, label: String(value) })))
-  expect(wrapper.getComponent(SelectButton).props('modelValue')).toBe(7)
-  const lastColor = wrapper.get('.inspector-fields').attributes('style')
+  const firstGroup = wrapper.get('.global-controls .parameter-group[aria-label="前一次"]')
+  const lastGroup = wrapper.get('.global-controls .parameter-group[aria-label="后一次"]')
+  const firstKernel = firstGroup.getComponent(SelectButton)
+  const lastKernel = lastGroup.getComponent(SelectButton)
+  expect(firstKernel.props('options')).toEqual([3, 5, 7].map(value => ({ value, label: String(value) })))
+  expect(firstKernel.props('modelValue')).toBe(3)
+  expect(lastKernel.props('modelValue')).toBe(7)
+  const lastColor = (lastGroup.get('.inspector-fields').element as HTMLElement).style.getPropertyValue('--operation-color')
+  expect(lastColor).toBe((wrapper.get('.pipeline [data-operation="last"]').element as HTMLElement).style.getPropertyValue('--node-color'))
   await button('单步运行').trigger('click')
   await flushPromises()
   expect(wrapper.get('[role="alert"]').text()).toContain('前一次')
@@ -174,12 +194,14 @@ test('同一工作台切换到双高斯，少量选项直接展开，逐步运�
   await flushPromises()
   expect(invoke).toHaveBeenCalledTimes(1)
   await button('前一次').trigger('click')
-  expect(wrapper.get('.inspector-fields').attributes('style')).not.toBe(lastColor)
-  wrapper.getComponent(SelectButton).vm.$emit('update:modelValue', 5)
+  expect((firstGroup.get('.inspector-fields').element as HTMLElement).style.getPropertyValue('--operation-color')).not.toBe(lastColor)
+  firstKernel.vm.$emit('update:modelValue', 5)
   await wrapper.vm.$nextTick()
-  expect(wrapper.getComponent(SelectButton).props('modelValue')).toBe(5)
+  expect(firstKernel.props('modelValue')).toBe(5)
+  expect(lastKernel.props('modelValue')).toBe(7)
   await button('后一次').trigger('click')
-  expect(wrapper.getComponent(SelectButton).props('modelValue')).toBe(7)
+  expect(firstKernel.props('modelValue')).toBe(5)
+  expect(lastKernel.props('modelValue')).toBe(7)
   await button('运行全部').trigger('click')
   await flushPromises()
   expect(wrapper.findAll('.comparison img').map(item => item.attributes('alt'))).toEqual(['输入', '第二次产物'])
@@ -187,20 +209,22 @@ test('同一工作台切换到双高斯，少量选项直接展开，逐步运�
   wrapper.unmount()
 })
 
-test('桌面左右栏独立折叠，窄屏通过抽屉打开检查器', async () => {
+test('桌面左右栏独立折叠，窄屏抽屉呈现同一套全局控件', async () => {
   const { wrapper, button } = setup()
   await button('收起算法栏').trigger('click')
   expect(wrapper.find('.library-collapsed').exists()).toBe(true)
   expect(wrapper.find('.inspector-collapsed').exists()).toBe(false)
-  await button('收起检查器').trigger('click')
+  await button('收起全局控件').trigger('click')
   expect(wrapper.find('.inspector-collapsed').exists()).toBe(true)
   wrapper.unmount()
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
   const narrow = setup()
   await narrow.wrapper.vm.$nextTick()
   expect(narrow.wrapper.find('.work-inspector').exists()).toBe(false)
-  await narrow.button('检查器').trigger('click')
+  await narrow.button('全局控件').trigger('click')
   expect(narrow.wrapper.findComponent(Slider).exists()).toBe(true)
+  expect(narrow.wrapper.get('.global-controls').findAllComponents(InputNumber).map((control: { props(key: string): unknown }) => control.props('modelValue'))).toEqual([50, 150])
+  expect(narrow.wrapper.find('.global-controls .katex').exists()).toBe(false)
   narrow.wrapper.unmount()
 })
 
@@ -257,6 +281,69 @@ test('防抖只提交最终有效参数，手动改动等待显式运行', async
   }
 })
 
+test('左栏按当前 sidebar 展示二级小类并默认展开', () => {
+  const { wrapper } = setup(createPipelineRegistry(pipelineRegistrations))
+  const tree = wrapper.getComponent(Tree)
+  type Node = { key: string; label?: string; selectable?: boolean; children?: Node[] }
+  const nodes = tree.props('value') as Node[]
+  expect(nodes.map(node => [node.key, node.label, node.selectable])).toEqual([
+    ['edge-detection:classic', '经典图像处理', false],
+  ])
+  expect(nodes[0].children?.map(node => node.label)).toEqual([
+    'Canny 边缘检测', '高斯平滑', '直方图均衡化', '预设核卷积', 'FAST 角点检测',
+  ])
+  expect(tree.props('expandedKeys')).toMatchObject({ 'edge-detection:classic': true })
+  wrapper.unmount()
+})
+
+test('未传 sidebar 时按分类、小类、算法三层展示', () => {
+  const wrapper = mount(PipelineWorkspace, {
+    props: { registry: testCannyRegistry(), algorithmId: 'canny', executorId: OPENCV_ENVIRONMENT.id },
+    attachTo: document.body, global: { plugins: [PrimeVue], stubs: { teleport: true } },
+  })
+  const tree = wrapper.getComponent(Tree)
+  type Node = { key: string; label?: string }
+  const nodes = tree.props('value') as Node[]
+  expect(nodes.map(node => [node.key, node.label])).toEqual([
+    ['edge-detection', '经典图像处理'],
+    ['basic-image-processing', '基础图像处理'],
+    ['feature-extraction', '特征提取与表示'],
+  ])
+  expect(tree.props('expandedKeys')).toMatchObject({
+    'edge-detection': true, 'edge-detection:classic': true,
+    'basic-image-processing': true, 'basic-image-processing:representation-normalization': true,
+    'feature-extraction': true, 'feature-extraction:corners-local': true,
+  })
+  wrapper.unmount()
+})
+
+test('基础页面显示四个小类和全部实验', () => {
+  const { wrapper } = setup(createPipelineRegistry(pipelineRegistrations), 'color-space', 'basic-image-processing')
+  const tree = wrapper.getComponent(Tree)
+  type Node = { key: string; label?: string; children?: Node[] }
+  const nodes = tree.props('value') as Node[]
+  expect(nodes.map(node => node.label)).toEqual(['表示与归一化', '平滑与增强', '滤波与边缘', '尺度与统计'])
+  expect(nodes[0].children?.map(node => node.label)).toEqual(['颜色空间转换', '灰度归一化', '几何归一化'])
+  expect(nodes[1].children?.map(node => node.label)).toEqual(['高斯平滑', '中值滤波', '对比度调整', '直方图均衡化', 'Gabor 增强'])
+  expect(nodes[2].children?.map(node => node.label)).toEqual(['预设核卷积', '边缘与导数响应', 'Canny 边缘检测'])
+  expect(nodes[3].children?.map(node => node.label)).toEqual(['LoG 与 DoG', '积分图', '连通域分析'])
+  expect(tree.props('expandedKeys')).toMatchObject(Object.fromEntries(nodes.map(node => [node.key, true])))
+  wrapper.unmount()
+})
+
+test('特征页面显示三个小类和全部实验', () => {
+  const { wrapper } = setup(createPipelineRegistry(pipelineRegistrations), 'harris', 'feature-extraction')
+  const tree = wrapper.getComponent(Tree)
+  type Node = { key: string; label?: string; children?: Node[] }
+  const nodes = tree.props('value') as Node[]
+  expect(nodes.map(node => node.label)).toEqual(['角点与局部特征', '纹理与梯度', '汇聚与聚类'])
+  expect(nodes[0].children?.map(node => node.label)).toEqual(['Harris 角点检测', 'FAST 角点检测', 'ORB 特征'])
+  expect(nodes[1].children?.map(node => node.label)).toEqual(['Gabor 滤波器组'])
+  expect(nodes[2].children?.map(node => node.label)).toEqual(['视觉词袋', 'K-Means 聚类', '特征融合'])
+  expect(tree.props('expandedKeys')).toMatchObject(Object.fromEntries(nodes.map(node => [node.key, true])))
+  wrapper.unmount()
+})
+
 test('选择素材弹窗保留当前输入，明确取帧才替换并返回工具条焦点', async () => {
   const { wrapper, button, select } = setup()
   await select('保留图像')
@@ -280,7 +367,7 @@ test('选择素材弹窗保留当前输入，明确取帧才替换并返回工�
   await flushPromises()
   expect(wrapper.findComponent(MediaInput).exists()).toBe(false)
   expect(wrapper.get('.work-toolbar').text()).toContain('示例视频')
-  wrapper.findComponent({ name: 'Dialog' }).vm.$emit('after-hide')
+  wrapper.findAllComponents({ name: 'Dialog' }).find(dialog => dialog.props('header') === '选择素材')!.vm.$emit('after-hide')
   expect(document.activeElement).toBe(button('选择素材').element)
   wrapper.unmount()
 })
