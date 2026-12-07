@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { canny } from '../../src/algorithms/edge-detection/canny'
 import { openCvOperations, edgeThresholds } from '../../src/operations/opencv/definitions'
-import { createParameterStore } from '../../src/core/pipeline/parameters'
+import { createParameterStore } from '../../src/core/parameters/parameter-store'
 import { testCannyRegistry, imageSample } from '../fixtures/canny'
 
 test('执行图引用有效端口，全部可执行步骤连接真实产物', () => {

@@ -3,7 +3,7 @@ import { vi } from 'vitest'
 import { canny } from '../../src/algorithms/edge-detection/canny'
 import { pipelineRegistrations } from '../../src/app/pipelineRegistry'
 import type { OperationImplementation } from '../../src/core/execution/contracts'
-import { createPipelineRegistry } from '../../src/core/pipeline/registry'
+import { createPipelineRegistry } from '../../src/core/registry/registry'
 import type { Algorithm } from '../../src/core/schema/pipeline'
 import type { Sample } from '../../src/core/schema/sample'
 

@@ -21,10 +21,18 @@ function withTrace(node: ReturnType<typeof imageNode>, kind: string, bindings: R
 }
 
 function stage(
-  id: string, name: string, inputNodeIds: readonly string[], outputNodeIds: readonly string[], steps: readonly StageStep[],
+  id: string,
+  name: string,
+  inputNodeIds: readonly string[],
+  outputNodeIds: readonly string[],
+  steps: readonly StageStep[],
+  extra?: Partial<Pick<Stage, 'description' | 'collapsible' | 'defaultCollapsed' | 'previewNodeIds' | 'color'>>,
 ): Stage {
   return {
     id, name, inputNodeIds, outputNodeIds, steps, children: [],
+    collapsible: true,
+    defaultCollapsed: false,
+    ...extra,
     dataNodeIds: [...new Set([...inputNodeIds, ...steps.flatMap(step => step.dataNodeIds ?? [])])],
     operationNodeIds: steps.flatMap(step => step.operationNodeId ? [step.operationNodeId] : []),
   }
@@ -111,16 +119,25 @@ export const canny: Algorithm = {
         { id: 'gaussian', label: '高斯平滑', operationNodeId: 'smooth-image', dataNodeIds: [nodes.smooth, smoothWeights, smoothResponse],
           presentation: { codeTemplates: [{ label: '权重应用与量化', language: 'javascript',
             source: 'cv.filter2D(gray, response, cv.CV_32F, weights)\nresponse.convertTo(smooth, cv.CV_8U)' }] } },
-      ]),
+      ], {
+        description: '将输入图像转为灰度图并做 5×5 高斯平滑降噪。',
+        previewNodeIds: [nodes.smooth],
+      }),
       stage('gradient', '梯度计算', [nodes.smooth], [...gradients, ...polar], [
         { id: 'sobel', label: 'Sobel 梯度', operationNodeId: 'sobel-gradient', dataNodeIds: gradients },
         { id: 'polar', label: '梯度幅值与方向', operationNodeId: 'gradient-polar', dataNodeIds: polar },
-      ]),
+      ], {
+        description: '计算横向、纵向 Sobel 梯度并转换为梯度幅值与方向。',
+        previewNodeIds: [nodes.magnitude],
+      }),
       stage('canny', '边缘检测', [...gradients, nodes.squared], [nodes.edges], [
         { id: 'suppress', label: '非极大值抑制', operationNodeId: 'thin-edges', dataNodeIds: [nodes.thinned], explainer: { explainerId: 'suppress', bindings: {} } },
         { id: 'threshold', label: '双阈值分类', operationNodeId: 'classify-edges', dataNodeIds: [nodes.classes], explainer: { explainerId: 'threshold', bindings: {} } },
         { id: 'hysteresis', label: '滞后连接', operationNodeId: 'link-edges', dataNodeIds: [nodes.edges, labels], explainer: { explainerId: 'hysteresis', bindings: {} } },
-      ]),
+      ], {
+        description: '依次执行非极大值抑制、双阈值分类与滞后连通连接。',
+        previewNodeIds: [nodes.thinned, nodes.classes],
+      }),
     ],
   },
 }

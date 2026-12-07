@@ -2,8 +2,8 @@ import type { SavedRun } from '../execution/runJournal'
 import type { SavedOutputs } from '../execution/resultCache'
 import { currentKey, generationKey, scopedCacheKey } from './experimentCache'
 import type { ExperimentDatabase } from './experimentDatabase'
-import { migrateUserSamples } from './userSamples'
-import type { SavedSample } from './categorySamples'
+import { migrateUserSamples } from '../../samples/storage/userSamples'
+import type { SavedSample } from '../../samples/storage/categorySamples'
 import type { StoredArtifact } from './artifacts'
 
 // Migration participates in the generation transaction: legacy data is never promoted after a clear.
@@ -38,9 +38,13 @@ export async function migrateExperimentData(database: ExperimentDatabase) {
     })
   }
   // Remove only legacy cache indexes now owned by a migrated namespace; preserve unidentifiable legacy data.
-  const migrated = await database.entries<SavedOutputs>('cache:v2:')
-  const signatures = new Set(migrated.map(([, value]) => JSON.stringify(value)))
-  await database.mutate([], legacyCaches.filter(([key, value]) => !key.startsWith('cache:v2:') && signatures.has(JSON.stringify(value))).map(([key]) => key))
+  const obsoleteCaches = legacyCaches.filter(([key]) => !key.startsWith('cache:v2:'))
+  if (obsoleteCaches.length) {
+    const migrated = await database.entries<SavedOutputs>('cache:v2:')
+    const signatures = new Set(migrated.map(([, value]) => JSON.stringify(value)))
+    const removable = obsoleteCaches.filter(([, value]) => signatures.has(JSON.stringify(value))).map(([key]) => key)
+    if (removable.length) await database.mutate([], removable)
+  }
   const legacySamples = [...await database.entries<SavedSample>('category-sample:'), ...await database.entries<SavedSample>('sample:')]
   const obsolete: string[] = []
   for (const [key, sample] of legacySamples) {
@@ -48,5 +52,8 @@ export async function migrateExperimentData(database: ExperimentDatabase) {
     const artifacts = await Promise.all(sample.resources.map(resource => database.read<StoredArtifact>('artifact:' + resource.artifactId)))
     if (artifacts.every(artifact => artifact?.kind === 'blob' && artifact.blob instanceof Blob)) obsolete.push(key)
   }
-  await database.mutate([['experiment-migration:v2', { version: 2, completedAt: Date.now() }]], obsolete)
+  const completed = await database.read('experiment-migration:v2')
+  if (obsolete.length || !completed) {
+    await database.mutate([['experiment-migration:v2', { version: 2, completedAt: Date.now() }]], obsolete)
+  }
 }

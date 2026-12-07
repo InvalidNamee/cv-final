@@ -11,10 +11,10 @@ import { pipelineRegistrations } from '../../src/app/pipelineRegistry'
 import type { OperationCall, OperationImplementation } from '../../src/core/execution/contracts'
 import type { Algorithm, DataNode, Edge } from '../../src/core/schema/pipeline'
 import { defineCategory } from '../../src/core/schema/sample'
-import { createPipelineRegistry, type RuntimeRegistry } from '../../src/core/pipeline/registry'
+import { createPipelineRegistry, type RuntimeRegistry } from '../../src/core/registry/registry'
 import { OPENCV_ENVIRONMENT } from '../../src/executors/opencv/spec'
 import { gray, rgba } from '../../src/operations/opencv/definitions'
-import MediaInput from '../../src/features/media-input/MediaInput.vue'
+import MediaInput from '../../src/samples/ui/MediaInput.vue'
 import PipelineWorkspace from '../../src/workspace/PipelineWorkspace.vue'
 import { testCannyRegistry } from '../fixtures/canny'
 
@@ -56,7 +56,8 @@ test('全局控件的滑动条和精确输入编辑同一阈值，提交值绑�
   await select()
   const slider = wrapper.getComponent(Slider)
   expect(wrapper.get('.global-controls').findAllComponents(InputNumber)).toHaveLength(2)
-  expect(wrapper.get('.global-controls').findAll('.field > label').map(label => label.text())).toEqual(['低阈值', '高阈值'])
+  expect(wrapper.get('.global-controls').findAll('.field-header label').map(label => label.text())).toEqual(['低阈值', '高阈值'])
+  expect(wrapper.get('.global-controls .field-header').findComponent(InputNumber).exists()).toBe(true)
   expect(slider.props()).toMatchObject({ min: 0, max: 255, step: 1 })
   slider.vm.$emit('update:modelValue', 80)
   await wrapper.vm.$nextTick()
@@ -68,22 +69,31 @@ test('全局控件的滑动条和精确输入编辑同一阈值，提交值绑�
   expect(wrapper.get('.global-controls').findAllComponents(InputNumber)).toHaveLength(2)
   await run.trigger('click')
   await flushPromises()
-  expect(wrapper.findAll('.comparison img').map(item => item.attributes('alt'))).toEqual(['原图', '边缘图'])
+  expect(wrapper.find('.comparison').exists()).toBe(false)
+  expect(wrapper.get('.pipeline [data-node="original"] img').attributes('alt')).toBe('原图')
+  expect(wrapper.get('.pipeline [data-node="edges"] img').attributes('alt')).toBe('边缘图')
   const classification = invoke.mock.calls.find(([call]) => call.outputs.has('classes'))?.[0]
   expect(classification?.parameters).toMatchObject({ low: 90, high: 150 })
   expect(invoke).toHaveBeenCalledTimes(7)
   await setLow(170)
   expect(button('运行全部').attributes('disabled')).toBeDefined()
-  expect(wrapper.findAll('.comparison img')).toHaveLength(1)
+  expect(wrapper.findAll('.pipeline img')).toHaveLength(1)
   await button('重置参数').trigger('click')
   expect(wrapper.getComponent(InputNumber).props('modelValue')).toBe(50)
-  expect(wrapper.findAll('.comparison img')).toHaveLength(1)
+  expect(wrapper.findAll('.pipeline img')).toHaveLength(1)
   wrapper.unmount()
 })
 
-test('节点详情在画布下方呈现端口和讲解，仅保留当前输入与结果对照', async () => {
+test('节点详情在画布下方呈现端口和讲解，标题区展示简介与彩色输入输出标签，右栏只保留控件与工具条单处执行环境', async () => {
   const invoke = vi.fn(outputBlobs)
   const { wrapper, button, select } = setup(testCannyRegistry(canny, invoke))
+  expect(wrapper.get('.algo-summary').text()).toBe(canny.description)
+  expect(wrapper.findAll('.io-pill--in').map(item => item.text())).toContain('输入原图')
+  expect(wrapper.findAll('.io-pill--out').map(item => item.text())).toContain('输出边缘图')
+  expect(wrapper.get('.work-inspector').text()).not.toContain('执行环境')
+  expect(wrapper.get('.work-inspector').text()).not.toContain(canny.description)
+  expect(wrapper.get('.work-toolbar').text()).toContain('浏览器 CPU')
+
   await select()
   await button('运行全部').trigger('click')
   await flushPromises()
@@ -92,18 +102,18 @@ test('节点详情在画布下方呈现端口和讲解，仅保留当前输入�
   expect(wrapper.get('.step-detail').text()).toContain('输出 · angle')
   expect(wrapper.get('.step-detail').text()).toContain('单位 °')
   expect(wrapper.find('.step-detail [aria-label="步骤讲解"] .katex').exists()).toBe(true)
+  expect(wrapper.find('.step-detail pre.hljs-code code.hljs').exists()).toBe(true)
   expect(wrapper.find('.work-inspector .katex').exists()).toBe(false)
   expect(wrapper.find('.work-inspector pre').exists()).toBe(false)
   expect(wrapper.find('button[aria-label="加入对比"]').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('节点对比')
   expect(wrapper.text()).not.toContain('运行历史')
-  expect(wrapper.findAll('.comparison')).toHaveLength(1)
-  expect(wrapper.get('.comparison h2').text()).toBe('当前输入与结果')
-  expect(wrapper.findAll('.comparison img').map(item => item.attributes('alt'))).toEqual(['原图', '边缘图'])
+  expect(wrapper.find('.comparison').exists()).toBe(false)
+  expect(wrapper.get('.pipeline [data-node="original"] img').attributes('alt')).toBe('原图')
+  expect(wrapper.get('.pipeline [data-node="edges"] img').attributes('alt')).toBe('边缘图')
   const graph = wrapper.get('.pipeline').element
   const detail = wrapper.get('.step-detail').element
   expect(graph.compareDocumentPosition(detail) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  expect(detail.compareDocumentPosition(wrapper.get('.comparison').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(invoke).toHaveBeenCalledTimes(7)
   wrapper.unmount()
 })
@@ -122,10 +132,10 @@ test('输入就绪前停用运行，定义无效时显示原因，算法库失�
   expect(wrapper.get('[role="alert"]').text()).toContain('无法加载 OpenCV.js')
   await button('运行全部').trigger('click')
   await flushPromises()
-  expect(wrapper.find('.result-info').exists()).toBe(true)
+  expect(wrapper.get('.status-line').text()).toContain('处理完成')
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   await select('另一张图')
-  expect(wrapper.find('.result-info').exists()).toBe(false)
+  expect(wrapper.get('.status-line').text()).toContain('待运行')
   wrapper.unmount()
 })
 
@@ -204,18 +214,33 @@ test('同一工作台切换到双高斯，少量选项直接展开，逐步运�
   expect(lastKernel.props('modelValue')).toBe(7)
   await button('运行全部').trigger('click')
   await flushPromises()
-  expect(wrapper.findAll('.comparison img').map(item => item.attributes('alt'))).toEqual(['输入', '第二次产物'])
+  expect(wrapper.find('.comparison').exists()).toBe(false)
+  expect(wrapper.get('.pipeline [data-node="source"] img').attributes('alt')).toBe('输入')
+  expect(wrapper.get('.pipeline [data-node="second-image"] img').attributes('alt')).toBe('第二次产物')
   expect(invoke.mock.calls.flat().filter(call => 'kernel' in call.parameters).map(call => call.parameters.kernel)).toEqual([5, 7])
   wrapper.unmount()
 })
 
-test('桌面左右栏独立折叠，窄屏抽屉呈现同一套全局控件', async () => {
+test('桌面左右栏独立图标折叠与无障碍状态，窄屏抽屉呈现同一套全局控件', async () => {
   const { wrapper, button } = setup()
-  await button('收起算法栏').trigger('click')
+  const libToggle = button('收起算法栏')
+  expect(libToggle.find('[data-sidebar-icon="left"]').exists()).toBe(true)
+  expect(libToggle.attributes('aria-expanded')).toBe('true')
+  expect(wrapper.find('.sidebar-rail--left .sidebar-toggle').exists()).toBe(true)
+
+  const inspToggle = button('收起全局控件')
+  expect(inspToggle.find('[data-sidebar-icon="right"]').exists()).toBe(true)
+  expect(inspToggle.attributes('aria-expanded')).toBe('true')
+  expect(wrapper.find('.sidebar-rail--right .sidebar-toggle').exists()).toBe(true)
+
+  await libToggle.trigger('click')
   expect(wrapper.find('.library-collapsed').exists()).toBe(true)
   expect(wrapper.find('.inspector-collapsed').exists()).toBe(false)
-  await button('收起全局控件').trigger('click')
+  expect(button('展开算法栏').find('[data-sidebar-icon="left"]').exists()).toBe(true)
+
+  await inspToggle.trigger('click')
   expect(wrapper.find('.inspector-collapsed').exists()).toBe(true)
+  expect(button('展开全局控件').find('[data-sidebar-icon="right"]').exists()).toBe(true)
   wrapper.unmount()
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
   const narrow = setup()
@@ -245,7 +270,9 @@ test('立即更新替换在飞运行，较早的结果无法发布', async () =>
   expect(delayedCall.signal.aborted).toBe(true)
   finish(outputBlobs(delayedCall))
   await flushPromises()
-  expect(wrapper.get('.result-info').text()).toMatch(/低阈值\s+70/)
+  expect(wrapper.get('.status-line .status-tag').text()).toBe('处理完成')
+  expect(wrapper.get('.status-line').text()).not.toContain('低阈值')
+  expect((wrapper.findAllComponents(InputNumber)[0].props('modelValue'))).toBe(70)
   expect(invoke).toHaveBeenCalledTimes(8)
   wrapper.unmount()
 })
@@ -355,7 +382,8 @@ test('选择素材弹窗保留当前输入，明确取帧才替换并返回工�
   await media.get('button[aria-label="示例视频"]').trigger('click')
   await flushPromises()
   expect(media.find('video').exists()).toBe(true)
-  expect(wrapper.get('.work-toolbar').text()).toContain('保留图像')
+  expect(wrapper.get('.status-line').text()).toContain('保留图像')
+  expect(wrapper.get('.work-toolbar').text()).not.toContain('保留图像')
   const video = media.get('video')
   for (const [key, value] of Object.entries({ readyState: 4, paused: true, seeking: false, currentTime: 2.25, videoWidth: 640, videoHeight: 360 })) {
     Object.defineProperty(video.element, key, { value, writable: true, configurable: true })
@@ -366,8 +394,14 @@ test('选择素材弹窗保留当前输入，明确取帧才替换并返回工�
   await media.get('.frame-tools button').trigger('click')
   await flushPromises()
   expect(wrapper.findComponent(MediaInput).exists()).toBe(false)
-  expect(wrapper.get('.work-toolbar').text()).toContain('示例视频')
-  wrapper.findAllComponents({ name: 'Dialog' }).find(dialog => dialog.props('header') === '选择素材')!.vm.$emit('after-hide')
+  expect(wrapper.get('.status-line').text()).toContain('示例视频')
+  expect(wrapper.get('.work-toolbar').text()).not.toContain('示例视频')
+  const mediaDialog = wrapper.findAllComponents({ name: 'Dialog' }).find(dialog => dialog.props('header') === '选择素材')!
+  expect(mediaDialog.props('dismissableMask')).toBe(true)
+  mediaDialog.vm.$emit('update:visible', false)
+  await flushPromises()
+  mediaDialog.vm.$emit('after-hide')
+  expect(wrapper.get('.status-line').text()).toContain('示例视频')
   expect(document.activeElement).toBe(button('选择素材').element)
   wrapper.unmount()
 })

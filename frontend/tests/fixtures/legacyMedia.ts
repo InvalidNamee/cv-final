@@ -1,4 +1,4 @@
-import type { SavedSample } from '../../src/core/data/categorySamples'
+import type { SavedSample } from '../../src/samples/storage/categorySamples'
 import type { StoredArtifact } from '../../src/core/data/artifacts'
 
 export function legacyMedia(id: string, name: string, metadata: Record<string, unknown> = { source: 'local-file' }, artifactId = 'image-' + id) {

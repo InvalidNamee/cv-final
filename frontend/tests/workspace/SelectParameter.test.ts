@@ -4,7 +4,7 @@ import Select from 'primevue/select'
 import { expect, test, vi } from 'vitest'
 import type { ParameterSpec } from '../../src/core/schema/pipeline'
 import { pipelineRegistrations } from '../../src/app/pipelineRegistry'
-import SelectParameter from '../../src/workspace/SelectParameter.vue'
+import SelectParameter from '../../src/controls/select/SelectParameter.vue'
 
 const choices = ['Roberts', 'Prewitt', 'Sobel', 'Laplacian', 'Kirsch', 'LoG']
 const spec: ParameterSpec = {

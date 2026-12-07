@@ -1,8 +1,8 @@
 import { expect, test, vi } from 'vitest'
 import { createDataStore } from '../../src/core/data/store'
 import { createRunManager } from '../../src/core/execution/runManager'
-import { createParameterStore } from '../../src/core/pipeline/parameters'
-import { createPipelineRegistry } from '../../src/core/pipeline/registry'
+import { createParameterStore } from '../../src/core/parameters/parameter-store'
+import { createPipelineRegistry } from '../../src/core/registry/registry'
 import { branching, fixtureRegistry, fixtureSample, operations, scalar } from '../fixtures/runtime'
 
 function setup() {

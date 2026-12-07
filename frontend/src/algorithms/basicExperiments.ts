@@ -1,11 +1,10 @@
 import type { Algorithm } from '../core/schema/pipeline'
-import { defineCategory, type Category } from '../core/schema/sample'
 import {
   componentStatsSchema, hueSchema, integralSchema, saturationSchema, statsSchema, transformSchema, valueSchema,
 } from '../operations/opencv/basic'
 import { binary as binarySchema, cornerOverlay, gray as graySchema, rgba } from '../operations/opencv/schemas'
 import { componentSchema, frequencySchema, kernelSchema, responseSchema } from '../operations/opencv/teaching'
-import { artifactNode, artifactView as view, classicImageContract, imageNode } from './classicImage'
+import { artifactNode, artifactView as view, imageNode } from './classicImage'
 import { baseNodes, buildAlgorithm } from './pipelineBuilder'
 
 function colorSpace(): Algorithm {
@@ -213,29 +212,3 @@ export const basicExperiments = [
   colorSpace(), grayNormalize(), geometricNormalize(), medianFilter(), contrastAdjust(),
   gaborEnhancement(), edgeDerivative(), logDog(), integralImage(), connectedComponents(),
 ]
-
-export const basicCategory: Category = defineCategory({
-  id: 'basic-image-processing',
-  demoSampleIds: ['canny-shapes', 'moving-shapes', 'shapes-low-contrast', 'basic-detail', 'feature-texture'],
-  name: '基础图像处理',
-  sampleContract: classicImageContract,
-  semanticTags: ['basic', 'image-processing'],
-  groups: [
-    {
-      id: 'representation-normalization', name: '表示与归一化',
-      algorithmIds: ['color-space', 'gray-normalize', 'geometric-normalize'],
-    },
-    {
-      id: 'smoothing-enhancement', name: '平滑与增强',
-      algorithmIds: ['gaussian', 'median-filter', 'contrast-adjust', 'histogram-equalization', 'gabor-enhancement'],
-    },
-    {
-      id: 'filtering-edges', name: '滤波与边缘',
-      algorithmIds: ['preset-convolution', 'edge-derivative', 'canny'],
-    },
-    {
-      id: 'scale-statistics', name: '尺度与统计',
-      algorithmIds: ['log-dog', 'integral-image', 'connected-components'],
-    },
-  ],
-})

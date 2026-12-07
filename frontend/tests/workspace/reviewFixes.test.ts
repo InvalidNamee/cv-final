@@ -9,8 +9,8 @@ import { gray } from '../../src/operations/opencv/schemas'
 import { componentSchema } from '../../src/operations/opencv/teaching'
 import { featureExperiments } from '../../src/algorithms/featureExperiments'
 import { bowAssignmentsSchema } from '../../src/operations/opencv/features'
-import PipelineDataView from '../../src/workspace/PipelineDataView.vue'
-import { provideArtifactSelection } from '../../src/workspace/artifactSelection'
+import PipelineDataView from '../../src/workspace/inspector/PipelineDataView.vue'
+import { provideArtifactSelection } from '../../src/renderers/shared/artifactSelection'
 
 vi.mock('../../src/executors/opencv/operations', async importOriginal => ({
   ...await importOriginal<typeof import('../../src/executors/opencv/operations')>(),

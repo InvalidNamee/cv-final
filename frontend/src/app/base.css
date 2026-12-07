@@ -1,18 +1,18 @@
 :root {
-  --color-bg: #f6f3ec;
-  --color-panel: #fffdf8;
-  --color-text: #292622;
-  --color-muted: #666057;
-  --color-line: #ddd6ca;
-  --color-control: #8f877a;
-  --color-stage: #efeae0;
-  --color-primary: #a34c33;
-  --color-primary-hover: #913f29;
-  --color-primary-soft: #faede6;
+  --color-bg: #f4f6f9;
+  --color-panel: #ffffff;
+  --color-text: #18202c;
+  --color-muted: #556275;
+  --color-line: #d6dee8;
+  --color-control: #9aa7b8;
+  --color-stage: #e9eef5;
+  --color-primary: #255c99;
+  --color-primary-hover: #1c4778;
+  --color-primary-soft: #e8f0fa;
 
+  --font-sans: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-serif: Georgia, "Songti SC", "STSong", serif;
   --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei", monospace;
-  --font-sans: var(--font-mono);
-  --font-serif: var(--font-mono);
 
   --text-display: clamp(2.25rem, 4vw, 3.25rem);
   --text-title: 1.5rem;
@@ -29,8 +29,8 @@
 
   --radius-sm: 6px;
   --radius-md: 12px;
-  --shadow-sm: 0 1px 2px rgb(41 38 34 / 6%);
-  --shadow-md: 0 10px 30px rgb(41 38 34 / 8%);
+  --shadow-sm: 0 1px 2px rgb(24 32 44 / 5%);
+  --shadow-md: 0 10px 28px rgb(24 32 44 / 9%);
 
   --nav-height: 56px;
 
@@ -43,6 +43,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 button, input, textarea, select { font: inherit; }
+code, pre { font-family: var(--font-mono); }
 h1, h2, h3, p, figure { margin: 0; }
 a { color: var(--color-primary-hover); }
 a.p-button { text-decoration: none; }
@@ -54,12 +55,12 @@ a.p-button { text-decoration: none; }
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-sm);
 }
-.display-title { font: 600 var(--text-display)/1.2 var(--font-mono); letter-spacing: -.035em; }
-.page-title { font: 600 var(--text-title)/1.3 var(--font-mono); letter-spacing: -.025em; }
+.display-title { font: 600 var(--text-display)/1.2 var(--font-serif); letter-spacing: .01em; }
+.page-title { font: 600 var(--text-title)/1.3 var(--font-serif); }
 .section-title { font-size: var(--text-section); font-weight: 650; }
 .muted { color: var(--color-muted); }
 .small { font-size: var(--text-small); }
-.numeric { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.numeric { font-variant-numeric: tabular-nums; }
 
 :root[data-reduced-motion] *, :root[data-reduced-motion] *::before, :root[data-reduced-motion] *::after {
   animation: none !important;

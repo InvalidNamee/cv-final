@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
 import { canny } from '../../src/algorithms/edge-detection/canny'
 import { pipelineRegistrations } from '../../src/app/pipelineRegistry'
-import { createPipelineRegistry } from '../../src/core/pipeline/registry'
-import { bindSample } from '../../src/core/pipeline/resolve'
+import { createPipelineRegistry } from '../../src/core/registry/registry'
+import { bindSample } from '../../src/core/compatibility/sample-validator'
 import type { PipelineDefinition } from '../../src/core/schema/pipeline'
 import { imageSample, testCannyRegistry } from '../fixtures/canny'
 
@@ -34,6 +34,7 @@ test('无效定义会被拒绝并标出对应位置', () => {
   expect(() => resolve({ dataNodes: graph.dataNodes.map(node => node.id === 'original'
     ? { ...node, renderers: [{ rendererId: 'image', source: 'actual', bindings: { image: 'missing' } }] } : node) })).toThrow('rendererBindings/missing')
   expect(() => testCannyRegistry({ ...canny, sampleBindings: { image: 'gray' } }).resolve('canny', 'opencv-wasm')).toThrow('sampleBindings/image')
+  expect(() => resolve({ stages: graph.stages.map((stage, i) => i === 0 ? { ...stage, previewNodeIds: ['missing-preview'] } : stage) })).toThrow('stages/preprocess/missing-preview')
   expect(() => createPipelineRegistry({ ...pipelineRegistrations, executors: [{ id: 'opencv-wasm', label: 'CPU', implementations: [] }] }).resolve('canny', 'opencv-wasm')).toThrow('to-gray/implementation')
 })
 
@@ -59,4 +60,33 @@ test('图投影保留分支、汇合和多个具名端口的真实关系', async
   const join = projection.graph.find(op => op.id === 'a-join')!
   expect(join.inputs.map(({ port, data }) => [port, data.id])).toEqual([['left', 'left'], ['right', 'right'], ['other', 'b']])
   expect(projection.graph.find(op => op.id === 'z-split')?.outputs.map(output => output.port)).toEqual(['a', 'b'])
+})
+
+test('ProjectedStage 排除最终输出节点并计算跨边界输入输出与微缩拓扑', async () => {
+  const { projectPipeline } = await import('../../src/core/pipeline/projection')
+  const plan = testCannyRegistry().resolve('canny', 'opencv-wasm')
+  const projection = projectPipeline(plan)
+
+  expect(projection.stages.map(s => s.id)).toEqual(['preprocess', 'gradient', 'canny'])
+  const preprocess = projection.stages[0]
+  const gradient = projection.stages[1]
+  const finalStage = projection.stages[2]
+
+  // 最终输出节点 edges 必须排除在 internalDataNodeIds 之外，保留为独立输出节点
+  expect(finalStage.internalDataNodeIds).not.toContain('edges')
+  expect(finalStage.internalDataNodeIds).toEqual(expect.arrayContaining(['thinned', 'classes', 'component-labels']))
+  expect(finalStage.outputNodeIds).toContain('edges')
+
+  // preprocess 的外部输入是 original，产生 gray 与 smooth
+  expect(preprocess.inputNodeIds).toEqual(['original'])
+  expect(preprocess.internalDataNodeIds).not.toContain('original')
+  expect(preprocess.internalDataNodeIds).toContain('smooth')
+  // gradient 的外部输入 smooth 由 preprocess 产出，不能划入 gradient 内部
+  expect(gradient.inputNodeIds).toContain('smooth')
+  expect(gradient.internalDataNodeIds).not.toContain('smooth')
+
+  // 微缩拓扑包含内部节点与内部边
+  expect(finalStage.schematic.nodes.some(n => n.id === 'thin-edges' && n.kind === 'op')).toBe(true)
+  expect(finalStage.schematic.nodes.some(n => n.id === 'thinned' && n.kind === 'data')).toBe(true)
+  expect(finalStage.schematic.edges.some(e => e.from === 'thin-edges' && e.to === 'thinned')).toBe(true)
 })

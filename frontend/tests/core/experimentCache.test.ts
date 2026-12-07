@@ -4,7 +4,7 @@ import { expect, test, vi } from 'vitest'
 import { cacheGeneration, cacheInventory, cachePrefix, clearExperimentCaches, ClearedExperiment, currentKey, currentPrefix, generationKey, onCacheCleared, scopedCacheKey, writeExperiment } from '../../src/core/data/experimentCache'
 import { createExperimentDatabase } from '../../src/core/data/experimentDatabase'
 import { migrateExperimentData } from '../../src/core/data/experimentMigration'
-import type { SavedRun } from '../../src/core/execution/runJournal'
+import { createRunJournal, type SavedRun } from '../../src/core/execution/runJournal'
 import { legacyMedia } from '../fixtures/legacyMedia'
 
 const artifact = (length: number) => ({ kind: 'opencv-mat', bytes: new Uint8Array(length), rows: 1, cols: length, type: 0, schema: { type: 'matrix' } })
@@ -166,5 +166,40 @@ test('迁移暂停期间清理A，继续批次也不会回填A；失败批次保
   await migrateExperimentData(database)
   expect(await database.list(currentPrefix('B'))).toHaveLength(1)
   expect(await database.read('history:B')).toBeUndefined()
+  await database.close()
+})
+
+test('迁移完成后再次读取或调用 journal.list 不发起写事务，拒写状态下不误报异常', async () => {
+  const database = db()
+  const valid = legacyMedia('valid', '有效旧图')
+  const broken = legacyMedia('broken', '坏引用旧图')
+  await database.write([
+    valid.entry,
+    ['category-sample:A:valid', valid.sample],
+    ['sample:broken', broken.sample],
+    ['category-selected:A', valid.sample.id],
+    ['history:A', state('A-run', 'A', valid.sample.id, 10)],
+    ['cache:unidentified', { output: 'unknown' }],
+  ])
+  await migrateExperimentData(database)
+  const marker = await database.read<{ version: number; completedAt: number }>('experiment-migration:v2')
+  expect(marker).toMatchObject({ version: 2 })
+
+  const onIssue = vi.fn()
+  const codec = { encode: vi.fn(), decode: vi.fn() }
+  const journal = createRunJournal(database, codec, onIssue)
+  const atomicSpy = vi.spyOn(database, 'atomic').mockRejectedValue(new Error('只读存储'))
+  const mutateSpy = vi.spyOn(database, 'mutate').mockRejectedValue(new Error('只读存储'))
+  const writeSpy = vi.spyOn(database, 'write').mockRejectedValue(new Error('只读存储'))
+
+  const runs = await journal.list('A')
+  expect(runs).toHaveLength(1)
+  expect(runs[0].id).toBe('A-run')
+  expect(onIssue).not.toHaveBeenCalled()
+  expect(atomicSpy).not.toHaveBeenCalled()
+  expect(mutateSpy).not.toHaveBeenCalled()
+  expect(writeSpy).not.toHaveBeenCalled()
+  expect(await database.read('experiment-migration:v2')).toEqual(marker)
+
   await database.close()
 })

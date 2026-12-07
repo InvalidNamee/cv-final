@@ -1,11 +1,12 @@
 import { expect, test } from 'vitest'
-import { basicCategory } from '../../src/algorithms/basicExperiments'
-import { classicCategory, classicExperiments } from '../../src/algorithms/classicExperiments'
+import { classicExperiments } from '../../src/algorithms/classicExperiments'
 import { canny } from '../../src/algorithms/edge-detection/canny'
-import { featureCategory } from '../../src/algorithms/featureExperiments'
+import { basicCategory } from '../../src/categories/basic'
+import { classicCategory } from '../../src/categories/classic'
+import { featureCategory } from '../../src/categories/feature'
 import { pipelineRegistrations as adapters } from '../../src/app/pipelineRegistry'
-import { createPipelineRegistry } from '../../src/core/pipeline/registry'
-import { bindSample } from '../../src/core/pipeline/resolve'
+import { createPipelineRegistry } from '../../src/core/registry/registry'
+import { bindSample } from '../../src/core/compatibility/sample-validator'
 import { imageSample } from '../fixtures/canny'
 
 const withRole = imageSample()

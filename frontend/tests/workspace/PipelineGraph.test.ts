@@ -1,11 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { pipelineRegistry } from '../../src/app/pipelineRegistry'
 import { createDataStore } from '../../src/core/data/store'
 import { projectPipeline } from '../../src/core/pipeline/projection'
 import type { PipelineProjection } from '../../src/core/pipeline/projection'
-import PipelineGraph from '../../src/workspace/PipelineGraph.vue'
+import PipelineGraph from '../../src/workspace/pipeline/PipelineGraph.vue'
+import { pipelineIcon } from '../../src/workspace/pipeline/pipelineIcons'
 
 const preview = vi.hoisted(() => vi.fn())
 vi.mock('../../src/executors/opencv/operations', async importOriginal => ({
@@ -23,114 +23,49 @@ function open(id = 'histogram-equalization') {
     attachTo: document.body,
     props: { projection, registry: pipelineRegistry, store, refs: {} },
   })
-  const surface = () => wrapper.get('.canvas-surface')
-  const view = () => ({ scale: Number(surface().attributes('data-scale')),
-    x: Number(surface().attributes('data-offset-x')), y: Number(surface().attributes('data-offset-y')) })
-  return { wrapper, projection, store, owner, view,
+  return { wrapper, projection, store, owner,
     close() { wrapper.unmount(); store.release(owner) },
   }
 }
 
-test('真实操作和数据节点均可选，具名端口与全部连线可辨认', async () => {
+test('论文风格网络图呈紧凑层板与操作图标，不渲染缩放/平移/复位控件且保留真实 DAG 连线', async () => {
   const app = open('gabor-bank')
   try {
     const graph = app.projection.graph
-    expect(app.wrapper.findAll('.canvas-edges g')).toHaveLength(graph.reduce((sum, op) => sum + op.inputs.length + op.outputs.length, 0))
+    expect(app.wrapper.find('.canvas-tools').exists()).toBe(false)
+    expect(app.wrapper.text()).not.toContain('适应全部')
+    expect(app.wrapper.text()).not.toContain('复位视图')
+    expect(app.wrapper.findAll('.diagram-edges g')).toHaveLength(graph.reduce((sum, op) => sum + op.inputs.length + op.outputs.length, 0))
+    expect(app.wrapper.find('.diagram-edges [data-port="response-3"]').exists()).toBe(true)
+    for (const path of app.wrapper.findAll('.diagram-edges g > path')) {
+      expect(path.attributes('d')).toMatch(/^M [\d.-]+ [\d.-]+( L [\d.-]+ [\d.-]+)+$/)
+    }
+
     const operation = app.wrapper.get('[data-operation="gabor-energy"]')
-    expect(operation.text()).toContain('response-3')
+    expect(operation.find('.op-badge[data-op-icon="texture"]').exists()).toBe(true)
     await operation.trigger('click')
     await app.wrapper.get('[data-node="weights-0"]').trigger('click')
     expect(app.wrapper.emitted('select')).toEqual([['gabor-energy'], ['weights-0']])
     await app.wrapper.setProps({ selected: 'weights-0', cursor: 'gabor-energy' })
     expect(app.wrapper.get('[data-node="weights-0"]').attributes('aria-pressed')).toBe('true')
     expect(operation.text()).toContain('下一步')
+    expect(app.wrapper.get('[data-node="weights-0"] .slab-plate').classes()).toContain('is-oblique')
     expect(app.wrapper.get('[data-node="weights-0"] [data-icon]').attributes('data-icon')).toBe('conv')
     expect(preview).not.toHaveBeenCalled()
   } finally { app.close() }
 })
 
-test('缩放和平移后保留视口，节点更新不重置，适应与复位可找回全部节点', async () => {
+test('空间层板使用斜切透视样式，一维序列使用正向紧凑卡片且节点支持原生按键焦点', async () => {
   const app = open()
   try {
-    await nextTick()
-    const initial = app.view()
-    await app.wrapper.get('[aria-label="放大流程"]').trigger('click')
-    expect(app.view().scale).toBeGreaterThan(initial.scale)
-    const canvas = app.wrapper.get('.canvas-viewport')
-    await canvas.trigger('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 20, clientY: 30 })
-    const before = app.view()
-    await canvas.trigger('pointermove', { pointerId: 1, clientX: 100, clientY: 70 })
-    expect(app.view().x - before.x).toBe(80)
-    expect(app.view().y - before.y).toBe(40)
-    await canvas.trigger('pointerup', { pointerId: 1 })
-    const moved = app.view()
-    await app.wrapper.setProps({ selected: 'frequency', states: { 'gray-frequency': { status: 'succeeded' } } })
-    expect(app.view()).toEqual(moved)
-    expect(app.wrapper.get('.canvas-surface').attributes('style')).toContain('transform: translate')
-    expect(app.wrapper.get('.canvas-edges').element.parentElement).toBe(app.wrapper.get('.canvas-surface').element)
-    await app.wrapper.findAll('.canvas-tools button').find(button => button.text() === '适应全部')!.trigger('click')
-    expect(app.view()).toEqual(initial)
-    await app.wrapper.get('[aria-label="放大流程"]').trigger('click')
-    await app.wrapper.findAll('.canvas-tools button').find(button => button.text() === '复位视图')!.trigger('click')
-    expect(app.view()).toEqual(initial)
-  } finally { app.close() }
-})
-
-test('滚轮以指针缩放且限制上限，换流程重新适应', async () => {
-  const app = open()
-  try {
-    const before = app.view()
-    await app.wrapper.get('.canvas-viewport').trigger('wheel', { deltaY: -100, clientX: 120, clientY: 80 })
-    const after = app.view()
-    expect((120 - after.x) / after.scale).toBeCloseTo((120 - before.x) / before.scale)
-    expect((80 - after.y) / after.scale).toBeCloseTo((80 - before.y) / before.scale)
-    await app.wrapper.get('.canvas-viewport').trigger('wheel', { deltaY: -100000, clientX: 120, clientY: 80 })
-    expect(app.view().scale).toBe(2)
-    await app.wrapper.setProps({ projection: projectPipeline(pipelineRegistry.resolve('color-space', 'opencv-wasm')) })
-    await nextTick()
-    expect(app.view().scale).toBeLessThan(2)
-    expect(app.wrapper.get('output').text()).not.toBe('200%')
-  } finally { app.close() }
-})
-
-test('触屏支持双指缩放和平移，拖动不会选择节点，手势只作用于画布', async () => {
-  const app = open()
-  try {
-    const canvas = app.wrapper.get('.canvas-viewport')
-    await canvas.trigger('pointerdown', { pointerId: 1, pointerType: 'touch', button: 0, clientX: 50, clientY: 50 })
-    await canvas.trigger('pointerdown', { pointerId: 2, pointerType: 'touch', button: 0, clientX: 150, clientY: 50 })
-    const before = app.view()
-    await canvas.trigger('pointermove', { pointerId: 2, clientX: 250, clientY: 50 })
-    expect(app.view().scale).toBeCloseTo(before.scale * 2)
-    await canvas.trigger('pointerup', { pointerId: 1 })
-    await canvas.trigger('pointerup', { pointerId: 2 })
-    await app.wrapper.get('[data-node="original"]').trigger('click')
-    expect(app.wrapper.emitted('select')).toBeUndefined()
-    const event = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })
-    document.body.dispatchEvent(event)
-    expect(event.defaultPrevented).toBe(false)
-  } finally { app.close() }
-})
-
-test('画布键盘平移缩放复位，节点和控件按键不误触平移', async () => {
-  const app = open()
-  try {
-    const canvas = app.wrapper.get('.canvas-viewport')
-    const before = app.view()
-    await canvas.trigger('keydown', { key: 'ArrowRight' })
-    expect(app.view().x).toBe(before.x - 40)
-    await canvas.trigger('keydown', { key: '+' })
-    expect(app.view().scale).toBeGreaterThan(before.scale)
-    await canvas.trigger('keydown', { key: '0' })
-    expect(app.view()).toEqual(before)
-    const node = app.wrapper.get('[data-node="frequency"]')
+    const originalSlab = app.wrapper.get('[data-node="original"] .slab-plate')
+    const frequencySlab = app.wrapper.get('[data-node="frequency"] .slab-plate')
+    expect(originalSlab.classes()).toContain('is-oblique')
+    expect(frequencySlab.classes()).not.toContain('is-oblique')
+    const node = app.wrapper.get('button[data-node="frequency"]')
     expect(node.attributes('aria-label')).toBe('原图灰度频数')
-    await node.trigger('keydown', { key: 'ArrowRight' })
-    expect(app.view()).toEqual(before)
     await node.trigger('click')
     expect(app.wrapper.emitted('select')).toEqual([['frequency']])
-    await app.wrapper.get('[aria-label="放大流程"]').trigger('keydown', { key: 'ArrowRight' })
-    expect(app.view()).toEqual(before)
   } finally { app.close() }
 })
 
@@ -144,20 +79,71 @@ test('语义图标独立表达待运行、就绪、失效、失败和有效空�
     const empty = app.store.put(app.owner, { schema: data.schema, value: { rows: 0, cols: 4 } })
     await app.wrapper.setProps({ refs: { keypoints: empty } })
     expect(node.text()).toContain('有效空结果')
+    expect(node.find('[data-icon="points"]').exists()).toBe(true)
     const sentinel = app.store.put(app.owner, { schema: data.schema,
       value: { rows: 1, cols: 4, channels: () => 1, data32F: [-1, -1, 0, 0] } })
     await app.wrapper.setProps({ refs: { keypoints: sentinel } })
     expect(node.text()).toContain('有效空结果')
+    expect(node.find('[data-icon="points"]').exists()).toBe(true)
     const ready = app.store.put(app.owner, { schema: data.schema,
       value: { rows: 1, cols: 4, channels: () => 1, data32F: [12, 15, 31, 0] } })
     await app.wrapper.setProps({ refs: { keypoints: ready } })
     expect(node.text()).toContain('已就绪')
+    expect(node.find('[data-mini-preview="scatter"] circle').exists()).toBe(true)
     await app.wrapper.setProps({ refs: {} })
     expect(node.text()).toContain('已失效')
+    expect(node.find('[data-icon="points"]').exists()).toBe(true)
     await app.wrapper.setProps({ states: { 'orb-detect': { status: 'failed', message: 'compute failed' } } })
     expect(node.text()).toContain('失败')
     expect(node.find('[data-icon="points"]').exists()).toBe(true)
     expect(preview).not.toHaveBeenCalled()
+  } finally { app.close() }
+})
+
+test('直方图、累计曲线与卷积核权重在就绪后在节点层板内直接展示迷你数据预览，图片自适应比例', async () => {
+  const app = open('histogram-equalization')
+  try {
+    const allOutputs = app.projection.graph.flatMap(op => op.outputs).map(output => output.data)
+    const freqNode = allOutputs.find(data => pipelineIcon(data) === 'hist')!
+    const curveNode = allOutputs.find(data => pipelineIcon(data) === 'curve')!
+    const freqValues = Array.from({ length: 256 }, (_, i) => i % 20)
+    const curveValues = Array.from({ length: 256 }, (_, i) => i * 4)
+    const freqRef = app.store.put(app.owner, {
+      schema: freqNode.schema,
+      value: { rows: 256, cols: 1, channels: () => 1, data: freqValues, data32S: freqValues, data32F: freqValues, data64F: freqValues },
+    })
+    const curveRef = app.store.put(app.owner, {
+      schema: curveNode.schema,
+      value: { rows: 256, cols: 1, channels: () => 1, data: curveValues, data32S: curveValues, data32F: curveValues, data64F: curveValues },
+    })
+    const wideImage = app.store.put(app.owner, {
+      schema: app.projection.inputs[0].schema,
+      value: new Blob(['wide']),
+      metadata: { width: 800, height: 400 },
+    })
+    await app.wrapper.setProps({ refs: { original: wideImage, [freqNode.id]: freqRef, [curveNode.id]: curveRef } })
+    await flushPromises()
+    expect(app.wrapper.find(`[data-node="${freqNode.id}"] [data-mini-preview="hist"] rect`).exists()).toBe(true)
+    expect(app.wrapper.find(`[data-node="${curveNode.id}"] [data-mini-preview="curve"] polyline`).exists()).toBe(true)
+    const origStyle = app.wrapper.get('[data-node="original"] .slab-plate').attributes('style')
+    expect(origStyle).toContain('width: 112px')
+    expect(origStyle).toContain('height: 56px')
+    expect(app.wrapper.find('[data-node="original"] figcaption').exists()).toBe(false)
+    expect(app.wrapper.find('[data-node="original"] .preview p').exists()).toBe(false)
+  } finally { app.close() }
+})
+
+test('卷积核权重就绪后在节点层板内展示热力图网格迷你预览', async () => {
+  const app = open('gabor-bank')
+  try {
+    const wNode = app.projection.graph.flatMap(op => op.inputs).find(input => input.data.id === 'weights-0')?.data
+      ?? app.projection.graph.flatMap(op => op.outputs).find(output => output.data.id === 'weights-0')!.data
+    const kernelRef = app.store.put(app.owner, {
+      schema: wNode.schema,
+      value: { rows: 5, cols: 5, channels: () => 1, data32F: Array.from({ length: 25 }, (_, i) => i - 12) },
+    })
+    await app.wrapper.setProps({ refs: { 'weights-0': kernelRef } })
+    expect(app.wrapper.find('[data-node="weights-0"] [data-mini-preview="heatmap"] rect').exists()).toBe(true)
   } finally { app.close() }
 })
 
@@ -211,4 +197,44 @@ test('浏览器解码预览图片失败时显示错误，替换素材后可重�
     expect(node.find('img').exists()).toBe(true)
     expect(node.text()).not.toContain('无法显示节点预览')
   } finally { app.close() }
+})
+
+test('可折叠模块展示强调色分组框/叠层卡片与批量切换，保持最终输出独立；短流程无折叠 Chrome', async () => {
+  const cannyApp = open('canny')
+  try {
+    expect(cannyApp.wrapper.findAll('[data-stage-box]')).toHaveLength(3)
+    expect(cannyApp.wrapper.find('[data-stage-action="expand-all"]').attributes('disabled')).toBeDefined()
+    expect(cannyApp.wrapper.find('[data-stage-action="collapse-all"]').attributes('disabled')).toBeUndefined()
+
+    await cannyApp.wrapper.get('[data-stage-collapse="canny"]').trigger('click')
+    expect(cannyApp.wrapper.emitted('toggle-stage')).toEqual([['canny']])
+
+    await cannyApp.wrapper.setProps({ collapsedStages: new Set(['canny']) })
+    expect(cannyApp.wrapper.findAll('[data-stage-box]')).toHaveLength(2)
+    const stageCard = cannyApp.wrapper.get('[data-stage-id="canny"]')
+    expect(stageCard.attributes('data-node-kind')).toBe('stage')
+    expect(stageCard.text()).toContain('模块 · 3 步')
+    // 最终输出 edges 保留为独立数据节点
+    expect(cannyApp.wrapper.find('[data-node="edges"]').exists()).toBe(true)
+    // 内部节点被吸收隐藏
+    expect(cannyApp.wrapper.find('[data-node="thinned"]').exists()).toBe(false)
+
+    await stageCard.trigger('dblclick')
+    expect(cannyApp.wrapper.emitted('toggle-stage')).toEqual([['canny'], ['canny']])
+    await cannyApp.wrapper.get('[data-stage-expand="canny"]').trigger('click')
+    expect(cannyApp.wrapper.emitted('toggle-stage')).toHaveLength(3)
+
+    await cannyApp.wrapper.get('[data-stage-action="collapse-all"]').trigger('click')
+    expect(cannyApp.wrapper.emitted('collapse-all')).toHaveLength(1)
+    await cannyApp.wrapper.get('[data-stage-action="expand-all"]').trigger('click')
+    expect(cannyApp.wrapper.emitted('expand-all')).toHaveLength(1)
+  } finally { cannyApp.close() }
+
+  const shortApp = open('gaussian')
+  try {
+    expect(shortApp.wrapper.find('[data-stage-box]').exists()).toBe(false)
+    expect(shortApp.wrapper.find('[data-node-kind="stage"]').exists()).toBe(false)
+    expect(shortApp.wrapper.find('[data-stage-action="expand-all"]').exists()).toBe(false)
+    expect(shortApp.wrapper.find('[data-stage-action="collapse-all"]').exists()).toBe(false)
+  } finally { shortApp.close() }
 })

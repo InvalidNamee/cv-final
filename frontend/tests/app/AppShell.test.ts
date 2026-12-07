@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -209,4 +211,17 @@ test('导航预览不改变当前页，离开与切页后跟随真实路由', as
   expect(links[1].attributes('data-preview')).toBeUndefined()
   localStorage.removeItem('cv-reduce-motion')
   wrapper.unmount()
+})
+
+test('界面沿用衬线标题与系统无衬线正文，仅代码使用等宽字体且无网络字体请求', () => {
+  const css = readFileSync(resolve('src/app/base.css'), 'utf8')
+  const html = readFileSync(resolve('index.html'), 'utf8')
+  expect(css).toContain('--font-serif: Georgia, "Songti SC", "STSong", serif;')
+  expect(css).toContain('--font-sans: system-ui,')
+  expect(css).toContain('code, pre { font-family: var(--font-mono); }')
+  expect(css).toContain('.display-title { font: 600 var(--text-display)/1.2 var(--font-serif);')
+  expect(css).toContain('.page-title { font: 600 var(--text-title)/1.3 var(--font-serif); }')
+  expect(css).toContain('.numeric { font-variant-numeric: tabular-nums; }')
+  expect(css).not.toMatch(/@font-face|https?:\/\//)
+  expect(html).not.toMatch(/https?:\/\//)
 })

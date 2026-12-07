@@ -78,6 +78,9 @@ export interface Stage {
   outputNodeIds: readonly string[]
   children: readonly Stage[]
   defaultCollapsed?: boolean
+  collapsible?: boolean
+  previewNodeIds?: readonly string[]
+  color?: string
 }
 
 export interface PipelineDefinition {

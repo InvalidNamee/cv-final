@@ -1,7 +1,7 @@
 /** @vitest-environment node */
 import 'fake-indexeddb/auto'
 import { expect, test, vi } from 'vitest'
-import { blobIdentity } from '../../src/core/data/categorySamples'
+import { blobIdentity } from '../../src/samples/storage/categorySamples'
 import { createExperimentDatabase } from '../../src/core/data/experimentDatabase'
 import { readCachedOutputs, resultKey } from '../../src/core/execution/resultCache'
 import { fixtureRegistry, scalar } from '../fixtures/runtime'

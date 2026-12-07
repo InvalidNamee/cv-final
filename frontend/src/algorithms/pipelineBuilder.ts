@@ -28,6 +28,7 @@ export function buildAlgorithm(config: {
   output: string
   data: readonly DataNode[]
   steps: readonly StepDefinition[]
+  stages?: readonly Stage[]
   tags?: readonly string[]
   parameters?: Algorithm['parameters']
   parameterBindings?: Algorithm['parameterBindings']
@@ -40,16 +41,30 @@ export function buildAlgorithm(config: {
     ...Object.entries(step.inputs ?? {}).map(([port, data]) => wireIn(data, step.id, port)),
     ...Object.entries(step.outputs).map(([port, node]) => wireOut(step.id, node.id, port)),
   ])
-  const stage: Stage = {
+  const stepById = new Map(config.steps.map(step => [step.id, {
+    id: step.id,
+    label: step.label,
+    operationNodeId: step.id,
+    dataNodeIds: Object.values(step.outputs).map(node => node.id),
+  }]))
+  const defaultStage: Stage = {
     id: 'flow', name: '处理流程', inputNodeIds: ['original'], outputNodeIds: [config.output],
-    steps: config.steps.map(step => ({
-      id: step.id, label: step.label, operationNodeId: step.id,
-      dataNodeIds: Object.values(step.outputs).map(node => node.id),
-    })),
+    steps: [...stepById.values()],
     dataNodeIds: [...new Set(['original', ...config.steps.flatMap(step => Object.values(step.outputs).map(node => node.id))])],
     operationNodeIds: config.steps.map(step => step.id),
     children: [],
   }
+  const stages = config.stages
+    ? config.stages.map(stage => ({
+        ...stage,
+        steps: stage.steps.length
+          ? stage.steps
+          : stage.operationNodeIds.flatMap(id => {
+              const entry = stepById.get(id)
+              return entry ? [entry] : []
+            }),
+      }))
+    : [defaultStage]
   return {
     id: config.id, name: config.name, version: config.version ?? '1.0.0', description: config.description,
     parameters: config.parameters, parameterBindings: config.parameterBindings,
@@ -59,7 +74,7 @@ export function buildAlgorithm(config: {
       id: config.id + '-pipeline', inputNodeIds: ['original'], outputNodeIds: [config.output],
       dataNodes, operationNodes: config.steps.map(step => ({
         id: step.id, operationId: step.operationId, parameterOverrides: step.parameterOverrides,
-      })), edges, stages: [stage],
+      })), edges, stages,
     },
   }
 }

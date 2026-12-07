@@ -1,5 +1,4 @@
-import type { Algorithm, DataNode } from '../core/schema/pipeline'
-import { defineCategory, type Category } from '../core/schema/sample'
+import type { Algorithm, DataNode, Stage } from '../core/schema/pipeline'
 import { cornerOverlay, gray, rgba } from '../operations/opencv/definitions'
 import {
   countSchema, fastThreshold, frequencySchema, kernelSchema, lookupSchema, pointsSchema,
@@ -10,7 +9,14 @@ import { canny } from './edge-detection/canny'
 
 type Step = { id: string; inputs: Record<string, string>; outputs: Record<string, DataNode> }
 
-function experiment(id: string, name: string, steps: Step[], result: DataNode, sampleId = 'canny-shapes'): Algorithm {
+function experiment(
+  id: string,
+  name: string,
+  steps: Step[],
+  result: DataNode,
+  sampleId = 'canny-shapes',
+  stages: readonly Stage[] = [],
+): Algorithm {
   const original = imageNode('original', '原图', rgba)
   const mono = imageNode('gray', '灰度图', gray)
   mono.renderers = [...mono.renderers, view('point-trace', { gray: 'gray', original: 'original' }, { kind: 'gray' }, 'teaching-preview')]
@@ -28,7 +34,7 @@ function experiment(id: string, name: string, steps: Step[], result: DataNode, s
         ...Object.entries(step.inputs).map(([port, node]) => input(node, step.id, port)),
         ...Object.entries(step.outputs).map(([port, node]) => output(step.id, node.id, port)),
       ]),
-      stages: [],
+      stages: [...stages],
     },
   }
 }
@@ -81,7 +87,22 @@ const histogram = experiment('histogram-equalization', '直方图均衡化', [
   { id: 'gray-quantize', inputs: { scaled: scaled.id }, outputs: { lookup } },
   { id: 'gray-apply-lookup', inputs: { input: 'gray', lookup: lookup.id }, outputs: { equalized } },
   { id: 'output-frequency', inputs: { input: equalized.id }, outputs: { frequency: afterFrequency } },
-], equalized, 'shapes-low-contrast')
+], equalized, 'shapes-low-contrast', [
+  {
+    id: 'histogram-mapping',
+    name: '直方图统计与映射构造',
+    description: '统计灰度频数与累计分布，缩放量化生成整数查找表。',
+    steps: [],
+    operationNodeIds: ['gray-frequency', 'gray-cumulative', 'gray-scale', 'gray-quantize'],
+    dataNodeIds: ['frequency', 'count', 'ratio', 'scaled', 'lookup'],
+    inputNodeIds: ['gray'],
+    outputNodeIds: ['lookup'],
+    previewNodeIds: ['lookup'],
+    collapsible: true,
+    defaultCollapsed: true,
+    children: [],
+  },
+])
 
 const candidates = artifactNode('candidates', '抑制前候选', pointsSchema, [
   view('fast-ring', { data: 'candidates', input: 'gray' }, {}, 'teaching-preview'),
@@ -109,14 +130,3 @@ export const classicExperiments = [
   convolution('preset-convolution', '预设核卷积', 'preset-kernel', imageNode('filtered', '卷积结果', gray)),
   fast,
 ]
-
-export const classicCategory: Category = defineCategory({
-  // 保留原类别 ID，使已有素材仍可恢复。
-  id: 'edge-detection',
-  demoSampleIds: ['canny-shapes', 'moving-shapes', 'shapes-low-contrast'], name: '经典图像处理', sampleContract: classicImageContract,
-  semanticTags: ['classic', 'edge-detection'],
-  groups: [{
-    id: 'classic', name: '经典图像处理',
-    algorithmIds: classicExperiments.map(item => item.id),
-  }],
-})

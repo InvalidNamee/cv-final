@@ -3,17 +3,20 @@ import PrimeVue from 'primevue/config'
 import InputNumber from 'primevue/inputnumber'
 import SelectButton from 'primevue/selectbutton'
 import { defineComponent, h } from 'vue'
-import { expect, test } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { expect, test, vi } from 'vitest'
 import { artifactNode, artifactView } from '../../src/algorithms/classicImage'
 import { pipelineRegistry } from '../../src/app/pipelineRegistry'
 import { createDataStore } from '../../src/core/data/store'
-import { createParameterStore } from '../../src/core/pipeline/parameters'
+import { createParameterStore } from '../../src/core/parameters/parameter-store'
 import { projectPipeline } from '../../src/core/pipeline/projection'
 import type { DataSchema } from '../../src/core/schema/data'
-import GlobalControls from '../../src/workspace/GlobalControls.vue'
-import PipelineDataView from '../../src/workspace/PipelineDataView.vue'
-import StepExplanation from '../../src/workspace/StepExplanation.vue'
-import { provideArtifactSelection } from '../../src/workspace/artifactSelection'
+import GlobalControls from '../../src/workspace/sidebar/GlobalControls.vue'
+import PipelineDataView from '../../src/workspace/inspector/PipelineDataView.vue'
+import StepExplanation from '../../src/workspace/inspector/StepExplanation.vue'
+import { highlightCode } from '../../src/workspace/inspector/codeHighlight'
+import { provideArtifactSelection } from '../../src/renderers/shared/artifactSelection'
 
 test('右侧展示所有操作参数，共享 Harris k 只出现一次并更新两处绑定', async () => {
   const plan = pipelineRegistry.resolve('harris', 'opencv-wasm')
@@ -35,7 +38,9 @@ test('右侧展示所有操作参数，共享 Harris k 只出现一次并更新�
     expect(labels).toContain('质量阈值')
     expect(labels).toContain('最小间距')
     expect(labels).toContain('最多角点')
-    expect(wrapper.text()).toContain('输出 · 角点标记图')
+    expect(wrapper.text()).not.toContain('执行环境')
+    expect(wrapper.text()).not.toContain('输出 · 角点标记图')
+    expect(wrapper.find('.field-header').exists()).toBe(true)
     expect(wrapper.find('.formula').exists()).toBe(false)
     wrapper.findAllComponents(InputNumber)[0].vm.$emit('update:modelValue', 0.1)
     await wrapper.setProps({ revision: 1 })
@@ -54,9 +59,40 @@ test('底部步骤讲解读取当前参数生成代码和公式，不包含参�
   } })
   try {
     expect(wrapper.text()).toContain('Harris 响应')
-    expect(wrapper.get('pre').text()).toContain('0.1')
+    expect(wrapper.get('pre.hljs-code code.hljs').text()).toContain('0.1')
+    expect(wrapper.findAll('pre.hljs-code code.hljs span').length).toBeGreaterThan(0)
     expect(wrapper.find('.katex').exists()).toBe(true)
     expect(wrapper.find('input').exists()).toBe(false)
+  } finally { wrapper.unmount() }
+})
+
+test('离线代码高亮支持 JavaScript 词法标记并对未知语言安全转义', () => {
+  const highlighted = highlightCode('const res = cv.Canny(src, dst, 50, 150) // edge', 'javascript')
+  expect(highlighted).toContain('hljs-keyword')
+  expect(highlighted).toContain('hljs-number')
+  expect(highlighted).toContain('hljs-comment')
+  const escaped = highlightCode('<script>alert("x")</script> & 1 < 2', 'unknown-lang')
+  expect(escaped).toBe('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; 1 &lt; 2')
+})
+
+test('GlobalControls 将 6 项边缘核离散选项直接外显为切换按钮组', async () => {
+  const plan = pipelineRegistry.resolve('edge-derivative', 'opencv-wasm')
+  const parameters = createParameterStore(plan)
+  const store = createDataStore()
+  const wrapper = mount(GlobalControls, {
+    props: {
+      algorithm: plan.algorithm, projection: projectPipeline(plan), fields: parameters.fields,
+      read: field => parameters.value(field.spec.id, field.operationId),
+      fieldId: field => (field.operationId ?? 'global') + '-' + field.spec.id,
+      registry: pipelineRegistry, store, refs: {}, revision: 0,
+      onChange: (field, value) => parameters.set(field.spec.id, value, field.operationId),
+    },
+    global: { plugins: [PrimeVue] },
+  })
+  try {
+    const buttonGroup = wrapper.getComponent(SelectButton)
+    expect((buttonGroup.props('options') as unknown[]).length).toBe(6)
+    expect(wrapper.find('select').exists()).toBe(false)
   } finally { wrapper.unmount() }
 })
 
@@ -70,6 +106,7 @@ test('大热力图只渲染 16×32 窗口，行列定位可以读取末端真实
   const node = artifactNode('descriptors', '描述子', schema, [artifactView('heatmap', { data: 'descriptors' })])
   const wrapper = mount(PipelineDataView, { props: { node, registry: pipelineRegistry, store, refs: { descriptors: ref } } })
   try {
+    expect(wrapper.get('.wb-table-wrap table').classes()).toContain('wb-table')
     expect(wrapper.findAll('td')).toHaveLength(16 * 32)
     expect(wrapper.text()).toContain('40 行 × 80 列')
     expect(wrapper.findAll('td')[0].text()).toBe('-12')
@@ -121,5 +158,53 @@ test('所有已注册流程不再暴露独立矩阵 renderer，核默认显示�
         }
       }
     }
+  }
+})
+
+test('步骤详情公式与代码块限制在容器宽度内并在内部横向滚动', () => {
+  const stepCss = readFileSync(resolve(process.cwd(), 'src/workspace/inspector/StepExplanation.vue'), 'utf8')
+  const detailCss = readFileSync(resolve(process.cwd(), 'src/workspace/inspector/StepDetailPanel.vue'), 'utf8')
+  expect(stepCss).toContain('grid-template-columns: minmax(0, 1fr)')
+  expect(stepCss).toContain('margin: 0')
+  expect(stepCss).toContain('overflow-x: auto')
+  expect(detailCss).toContain('grid-template-columns: minmax(0, 1fr)')
+})
+
+test('状态行以状态标签和素材名标签显示，不用「 · 」拼接也不回显参数值', async () => {
+  const { default: PipelineWorkspace } = await import('../../src/workspace/PipelineWorkspace.vue')
+  const { default: MediaInput } = await import('../../src/samples/ui/MediaInput.vue')
+  const { canny } = await import('../../src/algorithms/edge-detection/canny')
+  const { testCannyRegistry } = await import('../fixtures/canny')
+  const { OPENCV_ENVIRONMENT } = await import('../../src/executors/opencv/spec')
+  const { flushPromises } = await import('@vue/test-utils')
+
+  const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock')
+  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const wrapper = mount(PipelineWorkspace, {
+    props: {
+      registry: testCannyRegistry(canny),
+      algorithmId: canny.id,
+      executorId: OPENCV_ENVIRONMENT.id,
+    },
+    global: { plugins: [PrimeVue], stubs: { Dialog: { props: ['visible'], template: '<div v-if="visible"><slot /></div>' } } },
+  })
+  try {
+    await flushPromises()
+    await wrapper.findAll('button').find(b => b.text() === '选择素材')!.trigger('click')
+    wrapper.getComponent(MediaInput).vm.$emit('select', { blob: new Blob(['a']), label: '状态测试图', metadata: { source: 'upload', width: 16, height: 16 } })
+    await flushPromises()
+    await wrapper.findAll('button').find(b => b.text() === '运行全部')!.trigger('click')
+    await flushPromises()
+    const alert = wrapper.find('[role="alert"]')
+    expect(alert.exists(), alert.exists() ? alert.text() : '').toBe(false)
+    await vi.waitFor(() => expect(wrapper.get('.status-line .status-tag').text()).toBe('处理完成'))
+    const statusLine = wrapper.get('.status-line')
+    expect(statusLine.get('.sample-tag').text()).toBe('状态测试图')
+    expect(statusLine.text()).not.toContain(' · ')
+    expect(statusLine.text()).not.toContain('低阈值')
+  } finally {
+    wrapper.unmount()
+    createUrl.mockRestore()
+    revokeUrl.mockRestore()
   }
 })

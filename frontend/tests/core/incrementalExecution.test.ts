@@ -7,7 +7,7 @@ import { cachePrefix, currentKey, currentPrefix } from '../../src/core/data/expe
 import { createDataStore } from '../../src/core/data/store'
 import { createRunJournal } from '../../src/core/execution/runJournal'
 import { createRunManager } from '../../src/core/execution/runManager'
-import { createParameterStore } from '../../src/core/pipeline/parameters'
+import { createParameterStore } from '../../src/core/parameters/parameter-store'
 import type { OperationCall } from '../../src/core/execution/contracts'
 import { testCannyRegistry, imageSample } from '../fixtures/canny'
 import { branching, fixtureRegistry, fixtureSample, operations, scalar } from '../fixtures/runtime'

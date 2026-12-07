@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { canny } from '../../src/algorithms/edge-detection/canny'
 import { testCannyRegistry } from '../fixtures/canny'
-import { createParameterStore, formatTemplate, restoreParameterStore } from '../../src/core/pipeline/parameters'
+import { createParameterStore, formatTemplate, restoreParameterStore } from '../../src/core/parameters/parameter-store'
 import { branching, fixtureRegistry, operations } from '../fixtures/runtime'
 
 test('算法级阈值只更新绑定实例，快照与当前代码可以独立变化', () => {

@@ -8,8 +8,8 @@ import type { DataSchema } from '../../src/core/schema/data'
 import { gray } from '../../src/operations/opencv/definitions'
 import { orbKeypointsSchema, descriptorSchema } from '../../src/operations/opencv/features'
 import { componentSchema, kernelSchema, pointsSchema, responseSchema } from '../../src/operations/opencv/teaching'
-import PipelineDataView from '../../src/workspace/PipelineDataView.vue'
-import { provideArtifactSelection } from '../../src/workspace/artifactSelection'
+import PipelineDataView from '../../src/workspace/inspector/PipelineDataView.vue'
+import { provideArtifactSelection } from '../../src/renderers/shared/artifactSelection'
 
 const integralSchema: DataSchema = { type: 'image', shape: ['H', 'W'], dtype: 'int32', layout: 'integral' }
 
@@ -68,6 +68,14 @@ test('中值、积分、Harris 和 ORB 证据读取同一坐标的实际数据',
     expect(sections[3].text()).toContain('方向 45°')
     expect(sections[3].text()).toContain('01 ff 10 80')
     expect(sections[4].text()).toContain('乘积之和')
+    expect(sections[2].get('button').classes()).toContain('wb-btn')
+    expect(sections[3].get('button').classes()).toContain('wb-btn')
+    for (const table of wrapper.findAll('table')) {
+      expect(table.classes()).toContain('wb-table')
+    }
+    for (const input of wrapper.findAll('input[type="number"]')) {
+      expect(input.classes()).toContain('wb-input')
+    }
   } finally {
     wrapper.unmount()
     store.release(owner)

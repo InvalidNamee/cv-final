@@ -4,7 +4,7 @@ import PrimeVue from 'primevue/config'
 import { afterEach, expect, test, vi } from 'vitest'
 import { cachePrefix, currentKey, scopedCacheKey } from '../../src/core/data/experimentCache'
 import { createExperimentDatabase } from '../../src/core/data/experimentDatabase'
-import CacheManagement from '../../src/workspace/CacheManagement.vue'
+import CacheManagement from '../../src/workspace/toolbar/CacheManagement.vue'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -51,6 +51,7 @@ test('缓存列表按实验计数，可取消选择并仅清理所选实验的�
     await vi.waitFor(() => expect(row('canny')).toContain('3 项 · 24 B'))
     expect(row('gaussian')).toContain('1 项 · 40 B')
     expect(row('fast')).toContain('无缓存')
+    expect(checkbox('canny').classes()).toContain('wb-checkbox')
     expect(checkbox('fast').attributes('disabled')).toBeDefined()
     expect(button('清理所选实验').attributes('disabled')).toBeDefined()
 

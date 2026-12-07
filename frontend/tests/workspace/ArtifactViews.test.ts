@@ -8,9 +8,9 @@ import type { DataSchema } from '../../src/core/schema/data'
 import { gray, rgba } from '../../src/operations/opencv/definitions'
 import { descriptorSchema, orbKeypointsSchema } from '../../src/operations/opencv/features'
 import { countSchema, frequencySchema, kernelSchema, lookupSchema, responseSchema, scaledSchema } from '../../src/operations/opencv/teaching'
-import PipelineDataView from '../../src/workspace/PipelineDataView.vue'
-import { provideArtifactSelection } from '../../src/workspace/artifactSelection'
-import { pointList } from '../../src/workspace/artifactValues'
+import PipelineDataView from '../../src/workspace/inspector/PipelineDataView.vue'
+import { provideArtifactSelection } from '../../src/renderers/shared/artifactSelection'
+import { pointList } from '../../src/renderers/shared/artifactValues'
 
 function setup() {
   const store = createDataStore()

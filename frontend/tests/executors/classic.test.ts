@@ -5,11 +5,11 @@ import { beforeAll, expect, test, vi } from 'vitest'
 import { pipelineRegistry } from '../../src/app/pipelineRegistry'
 import { createDataStore } from '../../src/core/data/store'
 import { createRunManager } from '../../src/core/execution/runManager'
-import { createParameterStore } from '../../src/core/pipeline/parameters'
+import { createParameterStore } from '../../src/core/parameters/parameter-store'
 import { openCvExecutor } from '../../src/executors/opencv/operations'
 import { decodeExperimentArtifact, encodeExperimentArtifact } from '../../src/executors/opencv/persistence'
 import { loadOpenCv, type OpenCv } from '../../src/executors/opencv/runtime'
-import { fastRing, matrix, valueAt, windowValues } from '../../src/workspace/artifactValues'
+import { fastRing, matrix, valueAt, windowValues } from '../../src/renderers/shared/artifactValues'
 import { imageSample } from '../fixtures/canny'
 
 vi.mock('../../src/executors/opencv/runtime', () => ({ loadOpenCv: vi.fn() }))

@@ -1,5 +1,4 @@
 import type { Algorithm } from '../core/schema/pipeline'
-import { defineCategory, type Category } from '../core/schema/sample'
 import { gaborDirections } from '../operations/opencv/basic'
 import {
   bowAssignmentsSchema, bowCentersSchema, bowHistogramSchema, clusterCentersSchema, descriptorSchema, featureSamplesSchema, harrisParameters,
@@ -7,7 +6,7 @@ import {
 } from '../operations/opencv/features'
 import { angle, cornerOverlay, gradient, gray as graySchema, rgba, signedGradient, squaredGradient } from '../operations/opencv/schemas'
 import { frequencySchema, kernelSchema, pointsSchema, responseSchema } from '../operations/opencv/teaching'
-import { artifactNode, artifactView as view, classicImageContract, imageNode } from './classicImage'
+import { artifactNode, artifactView as view, imageNode } from './classicImage'
 import { baseNodes, buildAlgorithm, type StepDefinition } from './pipelineBuilder'
 
 function harris(): Algorithm {
@@ -95,6 +94,28 @@ function gaborBank(): Algorithm {
     id: 'gabor-bank', name: 'Gabor 滤波器组', description: '查看四个方向的 Gabor 核、响应和方向能量。',
     sampleId: 'feature-texture', output: 'energy', tags: ['feature'],
     data: [original, gray, ...kernels, ...responses, energy], steps,
+    stages: [
+      {
+        id: 'gabor-filter-bank',
+        name: '四方向 Gabor 滤波组',
+        description: '生成 0°/45°/90°/135° 四组 Gabor 卷积核并并行滤波提取各方向纹理响应。',
+        steps: [],
+        operationNodeIds: [
+          'gabor-kernel-0', 'gabor-kernel-1', 'gabor-kernel-2', 'gabor-kernel-3',
+          'gabor-filter-0', 'gabor-filter-1', 'gabor-filter-2', 'gabor-filter-3',
+        ],
+        dataNodeIds: [
+          'weights-0', 'weights-1', 'weights-2', 'weights-3',
+          'response-0', 'response-1', 'response-2', 'response-3',
+        ],
+        inputNodeIds: ['gray'],
+        outputNodeIds: ['response-0', 'response-1', 'response-2', 'response-3'],
+        previewNodeIds: ['response-0', 'response-1', 'response-2', 'response-3'],
+        collapsible: true,
+        defaultCollapsed: true,
+        children: [],
+      },
+    ],
     presentation: { comparisonLabel: '原图与方向能量图' },
   })
 }
@@ -184,30 +205,38 @@ function featureFusion(): Algorithm {
       { id: 'normalize-angle', operationId: 'normalize-vector', label: '归一化方向直方图', inputs: { input: 'angle-frequency' }, outputs: { normalized: angleNormalized } },
       { id: 'fusion', operationId: 'feature-fusion', label: '特征拼接', inputs: { left: 'gray-normalized', right: 'angle-normalized' }, outputs: { fused } },
     ],
+    stages: [
+      {
+        id: 'gray-branch',
+        name: '灰度特征分支',
+        description: '统计灰度直方图并执行 L1 归一化得到灰度特征向量。',
+        steps: [],
+        operationNodeIds: ['compute-gray-frequency', 'normalize-gray'],
+        dataNodeIds: ['gray-frequency', 'gray-normalized'],
+        inputNodeIds: ['gray'],
+        outputNodeIds: ['gray-normalized'],
+        previewNodeIds: ['gray-normalized'],
+        collapsible: true,
+        defaultCollapsed: false,
+        children: [],
+      },
+      {
+        id: 'gradient-branch',
+        name: '梯度方向特征分支',
+        description: '计算 Sobel 梯度幅值与方向并统计归一化方向直方图。',
+        steps: [],
+        operationNodeIds: ['sobel', 'polar', 'compute-angle-frequency', 'normalize-angle'],
+        dataNodeIds: ['gx', 'gy', 'magnitude', 'angle', 'squared', 'angle-frequency', 'angle-normalized'],
+        inputNodeIds: ['gray'],
+        outputNodeIds: ['angle-normalized'],
+        previewNodeIds: ['magnitude', 'angle-normalized'],
+        collapsible: true,
+        defaultCollapsed: true,
+        children: [],
+      },
+    ],
     presentation: { comparisonLabel: '原图与拼接特征' },
   })
 }
 
 export const featureExperiments = [harris(), orb(), gaborBank(), kmeans(), bow(), featureFusion()]
-
-export const featureCategory: Category = defineCategory({
-  id: 'feature-extraction',
-  demoSampleIds: ['feature-texture', 'canny-shapes', 'moving-shapes'],
-  name: '特征提取与表示',
-  sampleContract: classicImageContract,
-  semanticTags: ['feature-extraction', 'representation'],
-  groups: [
-    {
-      id: 'corners-local', name: '角点与局部特征',
-      algorithmIds: ['harris', 'fast-corners', 'orb'],
-    },
-    {
-      id: 'texture-gradient', name: '纹理与梯度',
-      algorithmIds: ['gabor-bank'],
-    },
-    {
-      id: 'aggregation-clustering', name: '汇聚与聚类',
-      algorithmIds: ['bow', 'kmeans', 'feature-fusion'],
-    },
-  ],
-})

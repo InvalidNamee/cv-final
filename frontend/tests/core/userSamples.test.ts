@@ -2,8 +2,8 @@
 import 'fake-indexeddb/auto'
 import { expect, test, vi } from 'vitest'
 import { createExperimentDatabase } from '../../src/core/data/experimentDatabase'
-import { createCategorySamples } from '../../src/core/data/categorySamples'
-import { canonicalSampleId, createUserSamples, migrateUserSamples, saveUserSample } from '../../src/core/data/userSamples'
+import { createCategorySamples } from '../../src/samples/storage/categorySamples'
+import { canonicalSampleId, createUserSamples, migrateUserSamples, saveUserSample } from '../../src/samples/storage/userSamples'
 import { legacyMedia } from '../fixtures/legacyMedia'
 
 test('用户图片按内容去重并全局共享，分类最近选择各自独立', async () => {

@@ -3,12 +3,12 @@ import type { Component } from 'vue'
 import { pipelineRegistrations } from '../../src/app/pipelineRegistry'
 import { createDataStore } from '../../src/core/data/store'
 import { createRunManager } from '../../src/core/execution/runManager'
-import { createParameterStore } from '../../src/core/pipeline/parameters'
-import { createPipelineRegistry } from '../../src/core/pipeline/registry'
+import { createParameterStore } from '../../src/core/parameters/parameter-store'
+import { createPipelineRegistry } from '../../src/core/registry/registry'
 import type { DataSchema } from '../../src/core/schema/data'
 import type { Algorithm, DataNode, Edge } from '../../src/core/schema/pipeline'
 import type { OpenCv } from '../../src/executors/opencv/runtime'
-import { matrix } from '../../src/workspace/artifactValues'
+import { matrix } from '../../src/renderers/shared/artifactValues'
 
 export interface OperationInput {
   schema: DataSchema

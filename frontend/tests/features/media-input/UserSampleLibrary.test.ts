@@ -2,11 +2,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { ExperimentDatabase } from '../../../src/core/data/experimentDatabase'
-import type { UserSample } from '../../../src/core/data/userSamples'
-import UserSampleLibrary from '../../../src/features/media-input/UserSampleLibrary.vue'
+import type { UserSample } from '../../../src/samples/storage/userSamples'
+import UserSampleLibrary from '../../../src/samples/ui/UserSampleLibrary.vue'
 
 const mocked = vi.hoisted(() => ({ list: vi.fn(), thumbnail: vi.fn(), touch: vi.fn() }))
-vi.mock('../../../src/core/data/userSamples', () => ({ createUserSamples: () => mocked }))
+vi.mock('../../../src/samples/storage/userSamples', () => ({ createUserSamples: () => mocked }))
 const database = {} as ExperimentDatabase
 
 function sample(id: number): UserSample {

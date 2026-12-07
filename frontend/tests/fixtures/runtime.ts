@@ -1,7 +1,7 @@
 import type { Algorithm, Edge, OperationDefinition, Port } from '../../src/core/schema/pipeline'
 import type { OperationImplementation } from '../../src/core/execution/contracts'
 import type { Sample } from '../../src/core/schema/sample'
-import { createPipelineRegistry } from '../../src/core/pipeline/registry'
+import { createPipelineRegistry } from '../../src/core/registry/registry'
 
 export const scalar = { type: 'scalar', dtype: 'number' }
 const version = '1.0.0'

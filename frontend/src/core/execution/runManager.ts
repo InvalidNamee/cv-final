@@ -1,6 +1,6 @@
 import type { DataStore } from '../data/store'
-import type { ParameterSnapshot } from '../pipeline/parameters'
-import type { RuntimeRegistry } from '../pipeline/registry'
+import type { ParameterSnapshot } from '../parameters/parameter-store'
+import type { RuntimeRegistry } from '../registry/registry'
 import type { ResolvedPipeline } from '../pipeline/resolve'
 import type { ExecutionRun } from '../schema/execution'
 import type { RunInput } from './contracts'

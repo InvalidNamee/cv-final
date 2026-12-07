@@ -1,6 +1,7 @@
 import { artifactKey, type StoredArtifact } from '../data/artifacts'
 import type { ExperimentDatabase } from '../data/experimentDatabase'
-import { compatible, type ResolvedOperation } from '../pipeline/resolve'
+import { compatible } from '../compatibility/sample-validator'
+import type { ResolvedOperation } from '../pipeline/resolve'
 import type { DataNode } from '../schema/pipeline'
 import type { OperationImplementation, RuntimeValue } from './contracts'
 

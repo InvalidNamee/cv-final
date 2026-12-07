@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, test } from 'vitest'
-import { CATEGORY_DEMO_IDS, categorySamples, SAMPLES } from '../../../src/features/media-input/samples'
+import { CATEGORY_DEMO_IDS, categorySamples, SAMPLES } from '../../../src/samples/definitions/samples'
 
 test('内置图像样例登记并随项目提供', () => {
   const ids = SAMPLES.map(sample => sample.id)

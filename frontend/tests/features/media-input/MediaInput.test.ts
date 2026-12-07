@@ -1,7 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import MediaInput, { type MediaSelection } from '../../../src/features/media-input/MediaInput.vue'
+import MediaInput, { type MediaSelection } from '../../../src/samples/ui/MediaInput.vue'
 
 const png = (text = 'png') => new File([text], 'photo.png', { type: 'image/png' })
 const mp4 = () => new File(['mp4'], 'clip.mp4', { type: 'video/mp4' })
