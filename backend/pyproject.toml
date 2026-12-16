@@ -2,10 +2,89 @@
 name = "cv-final-backend"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["fastapi", "numpy", "opencv-python-headless", "python-multipart", "uvicorn"]
+dependencies = [
+    "fastapi",
+    "numpy",
+    "opencv-contrib-python-headless<5",
+    "python-multipart",
+    "scikit-learn>=1.9.1",
+    "uvicorn",
+]
+
+[project.optional-dependencies]
+classification = [
+    "torch==2.9.1",
+    "torchvision==0.24.1",
+]
+classification-cuda = [
+    "torch==2.9.1; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64'))",
+    "torchvision==0.24.1; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64'))",
+]
+detection = [
+    "torch==2.9.1",
+    "torchvision==0.24.1",
+    "ultralytics==8.3.200",
+]
+detection-cuda = [
+    "torch==2.9.1; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64'))",
+    "torchvision==0.24.1; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64'))",
+    "ultralytics==8.3.200",
+]
 
 [dependency-groups]
 dev = ["httpx", "pytest"]
 
+[tool.uv]
+# Ultralytics 声明依赖 opencv-python，会与 contrib 包重复提供 cv2 并覆盖 ximgproc。
+# 这里用 uv 的静态元数据把该依赖改指 opencv-contrib-python-headless，保证干净环境中只有一份 cv2。
+dependency-metadata = [
+    { name = "ultralytics", version = "8.3.200", requires-python = ">=3.8", requires-dist = [
+        "numpy>=1.23.0",
+        "matplotlib>=3.3.0",
+        "opencv-contrib-python-headless>=4.7.0",
+        "pillow>=7.1.2",
+        "pyyaml>=5.3.1",
+        "requests>=2.23.0",
+        "scipy>=1.4.1",
+        "torch>=1.8.0",
+        "torchvision>=0.9.0",
+        "tqdm>=4.64.0",
+        "psutil>=5.8.0",
+        "py-cpuinfo>=9.0.0",
+        "ultralytics-thop>=2.0.0",
+    ] },
+]
+conflicts = [
+    [{ extra = "classification" }, { extra = "classification-cuda" }],
+    [{ extra = "detection" }, { extra = "detection-cuda" }],
+    [{ extra = "classification" }, { extra = "detection-cuda" }],
+    [{ extra = "classification-cuda" }, { extra = "detection" }],
+]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "classification", marker = "sys_platform != 'darwin'" },
+    { index = "pytorch-cu128", extra = "classification-cuda" },
+    { index = "pytorch-cpu", extra = "detection", marker = "sys_platform != 'darwin'" },
+    { index = "pytorch-cu128", extra = "detection-cuda" },
+]
+torchvision = [
+    { index = "pytorch-cpu", extra = "classification", marker = "sys_platform != 'darwin'" },
+    { index = "pytorch-cu128", extra = "classification-cuda" },
+    { index = "pytorch-cpu", extra = "detection", marker = "sys_platform != 'darwin'" },
+    { index = "pytorch-cu128", extra = "detection-cuda" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
+addopts = ["--import-mode=importlib"]

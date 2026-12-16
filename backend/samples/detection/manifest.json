@@ -1,0 +1,26 @@
+[
+  {
+    "filename": "astronaut.png",
+    "description": "穿白色舱外服的人像",
+    "source": "https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/astronaut.png",
+    "license": "Public Domain (NASA)",
+    "author": "NASA",
+    "objects": [{ "label": "person", "labelZh": "人" }]
+  },
+  {
+    "filename": "chelsea.png",
+    "description": "虎斑猫 Chelsea 的近景",
+    "source": "https://scikit-image.org/docs/0.25.x/api/skimage.data.html#skimage.data.chelsea",
+    "license": "CC0-1.0",
+    "author": "Stefan van der Walt",
+    "objects": [{ "label": "cat", "labelZh": "猫" }]
+  },
+  {
+    "filename": "coffee.png",
+    "description": "桌上的白色咖啡杯",
+    "source": "https://scikit-image.org/docs/0.25.x/api/skimage.data.html#skimage.data.coffee",
+    "license": "CC0-1.0",
+    "author": "Rachel Michetti",
+    "objects": [{ "label": "cup", "labelZh": "杯子" }]
+  }
+]

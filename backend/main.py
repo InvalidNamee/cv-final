@@ -1,9 +1,15 @@
 from fastapi import FastAPI
 
-from processing import router
+from classification import router as classification_router
+from detection import router as detection_router
+from segmentation import router as segmentation_router
+from matching import router as matching_router
 
 app = FastAPI()
-app.include_router(router)
+app.include_router(classification_router)
+app.include_router(matching_router)
+app.include_router(detection_router)
+app.include_router(segmentation_router)
 
 
 @app.get("/api/health")
