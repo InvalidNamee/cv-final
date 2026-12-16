@@ -19,7 +19,7 @@ const groups = [
       </section>
     </div>
     <p class="small muted">当前浏览器 OpenCV.js 未提供 SVM、PCA、LDA、ICA 等能力。后续实现需要后端算法执行和额外的机器学习依赖，不属于本轮变更。</p>
-    <RouterLink to="/experiments/features">返回特征提取与表示</RouterLink>
+    <RouterLink to="/experiments/features">返回特征提取与匹配</RouterLink>
   </main>
 </template>
 
