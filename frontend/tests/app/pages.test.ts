@@ -18,13 +18,14 @@ test('基础与特征页面传入页面级分类和默认算法', () => {
     global: { stubs: { PipelineWorkspace: Workspace, RouterLink: { template: '<a><slot /></a>' } } },
   })
   expect(feature.get('.workspace-stub').text()).toBe('feature-extraction / harris')
-  expect(feature.text()).toContain('LBP')
+  expect(feature.text()).toContain('denseSIFT、SURF、Haar-like 和 Fisher Vector')
+  expect(feature.text()).not.toContain('HOG')
   expect(feature.text()).toContain('传统学习与降维')
 })
 
 test('导航注册两个新实验分区', () => {
   expect(routes.filter(route => route.meta?.title).map(route => route.meta?.title)).toEqual([
-    '首页', '经典实验', '基础图像处理', '特征提取与表示', '关于',
+    '首页', '基础图像处理', '特征提取与匹配', '图像分类', '图像分割', '目标检测', '关于',
   ])
 })
 

@@ -10,6 +10,13 @@
   --color-primary-hover: #1c4778;
   --color-primary-soft: #e8f0fa;
 
+  --wb-io-in-bg: #e6f4f1;
+  --wb-io-in-border: #8ec9bd;
+  --wb-io-in-text: #0f5b4f;
+  --wb-io-out-bg: #fdf0e6;
+  --wb-io-out-border: #eab992;
+  --wb-io-out-text: #94400e;
+
   --font-sans: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-serif: Georgia, "Songti SC", "STSong", serif;
   --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei", monospace;

@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import Button from 'primevue/button'
+import { ArrowRight } from 'lucide-vue-next'
 import { experimentRoutes } from '../app/router'
+import ExperimentCard from './home/ExperimentCard.vue'
+import VisionScene from './home/VisionScene.vue'
 
-const steps = [
-  { title: '选择素材', detail: '本地图像、MP4 短视频或内置样例；视频可暂停后选取画面。' },
-  { title: '选择实验并调整参数', detail: '进入经典实验、基础图像处理或特征提取与表示工作台，按步骤调整参数。' },
-  { title: '对照结果', detail: '并排查看输入和结果，点选步骤查看实际产物和原理。' },
-]
+const steps = ['选择素材', '选择实验并调整参数', '对照结果']
 </script>
 
 <template>
@@ -14,78 +13,65 @@ const steps = [
     <section class="hero">
       <div class="intro">
         <h1 class="display-title">计算机视觉实验平台</h1>
-        <p class="lead muted">导入图像或短视频，在经典实验、基础图像处理或特征提取与表示工作台中运行算法并查看实际产物。</p>
+        <p class="lead muted">从一张图像或一帧视频开始，逐步运行算法，<br class="wide" />对照每一步的图像、代码与数学原理。</p>
         <div class="actions">
-          <Button v-if="experimentRoutes[0]" as="RouterLink" :to="experimentRoutes[0].path"
-            :label="`进入${String(experimentRoutes[0].meta?.title)}`" />
+          <Button v-if="experimentRoutes[0]" as="RouterLink" :to="experimentRoutes[0].path">
+            进入{{ experimentRoutes[0].meta?.title }} <ArrowRight :size="17" />
+          </Button>
           <Button as="RouterLink" to="/about" label="关于项目" severity="secondary" outlined />
         </div>
       </div>
+      <figure>
+        <VisionScene mode="hero" />
+        <figcaption><span>输入 · 原图</span>窗边的猫 · 处理示意<span>输出 · 边缘</span></figcaption>
+      </figure>
     </section>
-
-    <section class="steps" aria-labelledby="steps-title">
-      <h2 id="steps-title" class="section-title">使用步骤</h2>
-      <ol>
-        <li v-for="(step, index) in steps" :key="step.title" class="panel">
-          <span class="step-no numeric">{{ index + 1 }}</span>
-          <div>
-            <h3>{{ step.title }}</h3>
-            <p class="muted small">{{ step.detail }}</p>
-          </div>
-        </li>
-      </ol>
-    </section>
-
-    <section class="experiments" aria-labelledby="experiments-title">
-      <h2 id="experiments-title" class="section-title">可用实验</h2>
-      <article v-for="entry in experimentRoutes" :key="entry.path" class="experiment panel">
-        <header>
-          <div>
-            <h3 class="page-title">{{ entry.meta?.title }}</h3>
-            <p class="muted">{{ entry.meta?.experiment?.summary }}</p>
-          </div>
-          <Button as="RouterLink" :to="entry.path" label="打开" severity="secondary" outlined size="small" />
-        </header>
-        <ul class="methods">
-          <li v-for="method in entry.meta?.experiment?.methods" :key="method.name">
-            <span class="method-name">{{ method.name }}</span>
-            <code class="numeric">{{ method.call }}</code>
-          </li>
-        </ul>
-      </article>
+    <ol class="steps" aria-label="使用步骤">
+      <li v-for="(step, index) in steps" :key="step">
+        <span>{{ index + 1 }}</span><h3>{{ step }}</h3>
+      </li>
+    </ol>
+    <section aria-labelledby="experiments-title">
+      <h2 id="experiments-title" class="page-title">可用实验</h2>
+      <div class="experiments">
+        <ExperimentCard v-for="entry in experimentRoutes" :key="entry.path" :entry="entry" />
+      </div>
     </section>
   </main>
 </template>
 
 <style scoped>
-.home { display: grid; gap: var(--space-6); }
-.intro { display: grid; gap: var(--space-4); }
-.lead { font-size: 1.0625rem; max-width: 36rem; }
-.actions { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-2); }
-
-.steps, .experiments { display: grid; gap: var(--space-4); }
-.steps ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
-.steps li { display: flex; gap: var(--space-3); padding: var(--space-4); }
-.steps h3 { font-size: var(--text-body); font-weight: 650; margin-bottom: var(--space-1); }
-.step-no {
-  display: grid; place-items: center; flex: none;
-  width: 1.75rem; height: 1.75rem; border-radius: 50%;
-  background: var(--color-primary-soft); color: var(--color-primary-hover); font-weight: 650;
+.home { max-width: 1280px; display: grid; gap: 2rem; }
+.hero { display: grid; grid-template-columns: 1fr 1.1fr; gap: 4%; align-items: center; }
+.intro { display: grid; gap: 1.25rem; }
+.lead { font-size: 1.08rem; line-height: 1.9; }
+.actions { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: .35rem; }
+figure svg { border-radius: var(--radius-md); }
+figcaption { margin-top: .6rem; display: flex; align-items: center; justify-content: space-between; font-size: var(--text-small); color: var(--color-muted); }
+figcaption span { border-radius: 6px; padding: .12rem .55rem; color: var(--wb-io-in-text); background: var(--wb-io-in-bg); }
+figcaption span:last-child { color: var(--wb-io-out-text); background: var(--wb-io-out-bg); }
+.steps { list-style: none; margin: 0; padding: .9rem 0; display: flex; align-items: center; border-block: 1px solid var(--color-line); }
+.steps li { display: flex; align-items: center; gap: .65rem; }
+.steps li:not(:last-child) { flex: 1; }
+.steps li:not(:last-child)::after { content: ''; height: 1px; background: var(--color-line); margin: 0 2vw; flex: 1; }
+.steps span { background: var(--color-primary-soft); color: var(--color-primary-hover); font-weight: 650; border-radius: 50%; width: 1.7rem; text-align: center; line-height: 1.7rem; }
+.steps h3 { font-size: .94rem; font-weight: 550; }
+.experiments { display: grid; gap: 1rem; grid-template-columns: repeat(5,minmax(0,1fr)); margin-top: 1rem; }
+@media (max-width: 1120px) { .experiments { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (max-width: 850px) {
+  .experiments { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .hero { grid-template-columns: 1fr; gap: 1.6rem; }
+  .wide { display: none; }
+  .home { max-width: 690px; }
 }
-
-.experiment { padding: var(--space-5); display: grid; gap: var(--space-4); }
-.experiment header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); }
-.experiment header p { margin-top: var(--space-1); }
-.experiment header .p-button { flex: none; }
-.methods { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
-.methods li {
-  display: grid; gap: var(--space-1); padding: var(--space-3);
-  border-radius: var(--radius-sm); background: var(--color-stage);
-}
-.method-name { font-weight: 600; }
-.methods code { color: var(--color-muted); font-size: var(--text-small); overflow-wrap: anywhere; }
-
-@media (max-width: 900px) {
-  .steps ol { grid-template-columns: 1fr; }
+@media (max-width: 600px) {
+  .home { padding: 1.6rem 1rem; gap: 1.4rem; }
+  h1 { font-size: min(9vw, 2.25rem); }
+  .intro { gap: .85rem; }
+  .lead { font-size: 1rem; }
+  .steps { align-items: start; flex-direction: column; gap: .5rem; }
+  .steps li::after { display: none; }
+  .experiments { grid-template-columns: 1fr; }
+  figcaption { font-size: .74rem; }
 }
 </style>

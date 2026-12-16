@@ -5,9 +5,21 @@ import PrimeVue from 'primevue/config'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createMemoryHistory } from 'vue-router'
 import AppShell from '../../src/app/AppShell.vue'
-import { createWorkbenchRouter } from '../../src/app/router'
+import ExperimentCard from '../../src/pages/home/ExperimentCard.vue'
+import { createWorkbenchRouter, experimentRoutes } from '../../src/app/router'
 
 afterEach(() => vi.unstubAllGlobals())
+
+test('导航和标签页共用取景之眼，图标不重复朗读品牌名', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })))
+  const { wrapper } = await mountShell()
+  const icon = wrapper.get('.brand img')
+  const html = new DOMParser().parseFromString(readFileSync(resolve('index.html'), 'utf8'), 'text/html')
+  expect(icon.attributes('src')).toBe('/viewfinder.svg')
+  expect(icon.attributes('alt')).toBe('')
+  expect(html.querySelector('link[rel="icon"]')?.getAttribute('href')).toBe(icon.attributes('src'))
+  wrapper.unmount()
+})
 
 async function mountShell(path = '/') {
   vi.stubGlobal('matchMedia', () => ({
@@ -20,23 +32,24 @@ async function mountShell(path = '/') {
   return { wrapper, router }
 }
 
-test('首页进入经典实验，导航标明当前页', async () => {
+test('首页进入基础图像处理，导航标明当前页', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })))
   const { wrapper, router } = await mountShell()
-  await wrapper.get('a.p-button[href="/experiments/classic"]').trigger('click')
-  await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('classic'))
-  expect(wrapper.get('a[aria-current="page"]:not(.brand)').text()).toBe('经典实验')
+  await wrapper.get('a.p-button[href="/experiments/basic"]').trigger('click')
+  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/experiments/basic/color-space'))
+  expect(router.currentRoute.value.name).toBe('basic-algorithm')
+  expect(wrapper.get('a[aria-current="page"]:not(.brand)').text()).toBe('基础图像处理')
   await flushPromises()
-  expect(wrapper.get('main h1').text()).toBe('Canny 边缘检测')
+  expect(wrapper.get('main h1').text()).toBe('颜色空间转换')
   await router.push('/about')
   await flushPromises()
   expect(wrapper.get('main').text()).toContain('Canny')
   wrapper.unmount()
 })
 
-test('未知地址提供可用的返回首页入口', async () => {
+test.each(['/missing', '/experiments/classic'])('未知地址 %s 提供可用的返回首页入口', async path => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })))
-  const { wrapper, router } = await mountShell('/missing')
+  const { wrapper, router } = await mountShell(path)
   expect(wrapper.get('main h1').text()).toBe('找不到页面')
   await wrapper.get('main a').trigger('click')
   await flushPromises()
@@ -65,16 +78,62 @@ test('首页说明使用步骤，实验卡片列出方法与入口', async () =>
   expect(steps).toEqual(['选择素材', '选择实验并调整参数', '对照结果'])
 
   const cards = wrapper.findAll('.experiment')
-  expect(cards.map(card => card.get('h3').text())).toEqual(['经典实验', '基础图像处理', '特征提取与表示'])
-  const card = cards[0]
-  expect(card.findAll('.methods li').map(item => item.text())).toEqual(['Canny 边缘检测cv.Canny'])
-  expect(card.get('a.p-button').attributes('href')).toBe('/experiments/classic')
-  expect(cards[1].findAll('.methods li').map(item => item.text())).toEqual([
-    '颜色空间转换cv.cvtColor', '中值滤波cv.medianBlur', '边缘与导数响应cv.filter2D', '积分图cv.integral',
-  ])
-  expect(cards[2].findAll('.methods li').map(item => item.text())).toEqual([
-    'Harris 角点cv.cornerHarris', 'ORB 特征cv.ORB', 'Gabor 滤波器组cv.filter2D', 'K-Means 聚类cv.kmeans',
-  ])
+  expect(cards.map(card => card.get('h3').text())).toEqual(['基础图像处理', '特征提取与匹配', '图像分类', '图像分割', '目标检测'])
+  expect(cards.map(card => card.attributes('href'))).toEqual(experimentRoutes.map(route => route.path))
+  expect(cards.map(card => card.get('svg').attributes('data-scene'))).toEqual(experimentRoutes.map(route => route.name))
+  expect(wrapper.find('.home a[href="/experiments/traditional"]').exists()).toBe(false)
+  for (const [index, card] of cards.entries()) {
+    expect(card.element.tagName).toBe('A')
+    expect(card.find('a,button').exists()).toBe(false)
+    expect(card.findAll('.methods li').length).toBeGreaterThan(0)
+    const methods = experimentRoutes[index].meta!.experiment!.methods
+    for (const li of card.findAll('.methods li')) expect(methods.some(m => m.name.startsWith(li.text()))).toBe(true)
+  }
+  wrapper.unmount()
+})
+
+test('后端不可达时保留主图和链接，图形实例不共用遮罩', async () => {
+  const fetch = vi.fn().mockRejectedValue(new Error('offline'))
+  vi.stubGlobal('fetch', fetch)
+  const { wrapper, router } = await mountShell()
+  expect(wrapper.get('figure').text()).toContain('处理示意')
+  expect(wrapper.find('[data-scene="hero"] .scan').exists()).toBe(true)
+  const ids = wrapper.findAll('.home svg [id]').map(item => item.attributes('id'))
+  expect(new Set(ids).size).toBe(ids.length)
+  expect(wrapper.findAll('a.experiment')).toHaveLength(5)
+  expect(fetch.mock.calls.every(([url]) => url === '/api/health')).toBe(true)
+  await wrapper.get('.actions a[href="/about"]').trigger('click')
+  await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('about'))
+  wrapper.unmount()
+})
+
+test('新增路由无专属插画时仍能打开，保留静态场景和方法名', async () => {
+  const router = createWorkbenchRouter(createMemoryHistory())
+  await router.push('/')
+  const wrapper = mount(ExperimentCard, { props: {
+    entry: { ...experimentRoutes[0], name: 'new-lab' },
+  }, global: { plugins: [router] } })
+  expect(wrapper.get('svg').attributes('data-scene')).toBe('new-lab')
+  expect(wrapper.attributes('href')).toBe(experimentRoutes[0].path)
+  expect(wrapper.get('.methods').text()).toBeTruthy()
+  wrapper.unmount()
+})
+
+test('触屏不触发卡片演示，减少动效后静态图和链接仍可用', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })))
+  const { wrapper } = await mountShell()
+  const card = wrapper.get('.experiment')
+  await card.trigger('pointerenter', { pointerType: 'touch' })
+  expect(card.get('svg').classes()).not.toContain('active')
+  await card.trigger('pointerenter', { pointerType: 'mouse' })
+  expect(card.get('svg').classes()).toContain('active')
+  await card.trigger('pointerleave')
+  expect(card.get('svg').classes()).not.toContain('active')
+  await wrapper.get<HTMLInputElement>('[role="switch"]').setValue(true)
+  expect(document.documentElement.hasAttribute('data-reduced-motion')).toBe(true)
+  expect(wrapper.findAll('a.experiment')).toHaveLength(5)
+  expect(wrapper.find('.divider').exists()).toBe(true)
+  localStorage.removeItem('cv-reduce-motion')
   wrapper.unmount()
 })
 
@@ -82,11 +141,19 @@ test('关于页列出每种方法的用途和库调用', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })))
   const { wrapper } = await mountShell('/about')
   const rows = wrapper.findAll('.method-table tbody tr').map(row => row.findAll('th, td').map(cell => cell.text()))
-  expect(rows).toContainEqual(['Canny 边缘检测', '从图像或选定的视频帧提取边缘', 'cv.Canny'])
+  expect(wrapper.findAll('.scope h3 a').map(link => link.attributes('href'))).toEqual(experimentRoutes.map(entry => entry.path))
+  expect(rows).toEqual(experimentRoutes.flatMap(entry => entry.meta!.experiment!.methods.map(m => [m.name, m.purpose, m.call])))
+  expect(wrapper.get('#workflow').text()).toContain('本地后端')
+  expect(wrapper.get('#workflow').text()).toContain('单步运行')
+  expect(wrapper.find('[data-scene]').exists()).toBe(false)
+  expect(rows).toContainEqual(['Canny 边缘检测', '追踪梯度、细化和滞后连接', 'cv.Sobel / cv.Canny1'])
   expect(rows).toContainEqual(['颜色空间转换', '在灰度、RGB 和 HSV 之间转换', 'cv.cvtColor'])
   expect(rows).toContainEqual(['Harris 角点', '按角点响应选择关键点', 'cv.cornerHarris'])
+  expect(wrapper.get('main').text()).toContain('图像分类')
   expect(rows).toContainEqual(['K-Means 聚类', '把特征样本归入 K 个中心', 'cv.kmeans'])
-  expect(wrapper.get('#experiments').text()).toContain('本期未接入 LBP')
+  expect(rows).toContainEqual(['YOLOv8n', '单阶段三尺度端到端检测', 'ultralytics.YOLO'])
+  expect(rows).toContainEqual(['DeepLabV3 (ResNet-50)', 'ASPP 多尺度语义分割', 'torchvision.models.segmentation.deeplabv3_resnet50'])
+  expect(wrapper.get('#experiments').text()).toContain('本期未接入 denseSIFT')
   expect(wrapper.get('#workflow').text()).toContain('浏览器使用 OpenCV.js')
   const sections = wrapper.findAll('.document section[id]')
   expect(wrapper.findAll('.contents a').map(link => [link.attributes('href'), link.text()])).toEqual(
@@ -205,8 +272,8 @@ test('导航预览不改变当前页，离开与切页后跟随真实路由', as
   await wrapper.get<HTMLInputElement>('[role="switch"]').setValue(true)
   expect(document.documentElement.hasAttribute('data-reduced-motion')).toBe(true)
   await router.push('/about')
-  expect(links[4].attributes('aria-current')).toBe('page')
-  expect(line.attributes('style')).toContain('translateX(412px)')
+  expect(links.at(-1)?.attributes('aria-current')).toBe('page')
+  expect(line.attributes('style')).toContain(`translateX(${(links.length - 1) * 100 + 12}px)`)
   await links[1].trigger('pointerenter', { pointerType: 'touch' })
   expect(links[1].attributes('data-preview')).toBeUndefined()
   localStorage.removeItem('cv-reduce-motion')
@@ -224,4 +291,70 @@ test('界面沿用衬线标题与系统无衬线正文，仅代码使用等宽�
   expect(css).toContain('.numeric { font-variant-numeric: tabular-nums; }')
   expect(css).not.toMatch(/@font-face|https?:\/\//)
   expect(html).not.toMatch(/https?:\/\//)
+})
+
+test.each([
+  ['/experiments/basic', '/experiments/basic/color-space', '基础图像处理', '颜色空间转换'],
+  ['/experiments/features', '/experiments/features/harris', '特征提取与匹配', 'Harris 角点检测'],
+  ['/experiments/classification', '/experiments/classification/bow_svm', '图像分类', '视觉词袋 + SVM'],
+] as const)('分类入口 %s 重定向到默认算法路由 %s', async (entryPath, targetPath, navLabel, heading) => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok', models: [] })))
+  const { wrapper, router } = await mountShell(entryPath)
+  expect(router.currentRoute.value.path).toBe(targetPath)
+  expect(wrapper.get('a[aria-current="page"]:not(.brand)').text()).toBe(navLabel)
+  expect(wrapper.get('main h1').text()).toBe(heading)
+  wrapper.unmount()
+})
+
+test.each([
+  ['/experiments/basic/canny', '基础图像处理', 'Canny 边缘检测'],
+  ['/experiments/features/sift', '特征提取与匹配', 'SIFT 特征'],
+  ['/experiments/classification/resnet18', '图像分类', 'ResNet-18'],
+  ['/experiments/classification/googlenet', '图像分类', 'GoogLeNet'],
+] as const)('直接访问算法路由 %s 渲染对应算法并高亮导航', async (path, navLabel, heading) => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok', models: [] })))
+  const { wrapper } = await mountShell(path)
+  expect(wrapper.get('a[aria-current="page"]:not(.brand)').text()).toBe(navLabel)
+  expect(wrapper.get('main h1').text()).toBe(heading)
+  wrapper.unmount()
+})
+
+test('点击侧栏算法树更新 URL 并支持浏览器前进与后退', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })))
+  const { wrapper, router } = await mountShell('/experiments/basic/color-space')
+  expect(wrapper.get('main h1').text()).toBe('颜色空间转换')
+
+  const cannyItem = wrapper.findAll('.p-tree-node-content').find(node => node.text().includes('Canny 边缘检测'))
+  expect(cannyItem).toBeDefined()
+  await cannyItem!.trigger('click')
+  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/experiments/basic/canny'))
+  await flushPromises()
+  expect(wrapper.get('main h1').text()).toBe('Canny 边缘检测')
+
+  router.back()
+  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/experiments/basic/color-space'))
+  await flushPromises()
+  expect(wrapper.get('main h1').text()).toBe('颜色空间转换')
+
+  router.forward()
+  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/experiments/basic/canny'))
+  await flushPromises()
+  expect(wrapper.get('main h1').text()).toBe('Canny 边缘检测')
+  wrapper.unmount()
+})
+
+test.each(['/experiments/basic/not-a-real-algo', '/experiments/features/missing-op', '/experiments/classification/unknown-model'])('非法算法路由 %s 跳转 404 页面', async (path) => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })))
+  const { wrapper, router } = await mountShell(path)
+  expect(router.currentRoute.value.name).toBe('not-found')
+  expect(wrapper.get('main h1').text()).toBe('找不到页面')
+  wrapper.unmount()
+})
+
+test('导览与工作台共用原有主题及输入输出语义色', () => {
+  const theme = readFileSync(resolve('src/app/base.css'), 'utf8')
+  for (const token of ['--color-primary: #255c99', '--color-bg: #f4f6f9', '--wb-io-in-text: #0f5b4f', '--wb-io-out-text: #94400e']) {
+    expect(theme).toContain(token)
+  }
+  expect(readFileSync(resolve('src/workspace/workbench.css'), 'utf8')).not.toContain('--wb-io-in-text:')
 })
