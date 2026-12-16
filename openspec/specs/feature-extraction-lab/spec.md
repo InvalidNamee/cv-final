@@ -96,10 +96,3 @@ Gabor 滤波器组 SHALL 展示实际核、各方向响应和能量；视觉词�
 #### Scenario: 修改参数后结果失效
 - **WHEN** 用户在已有结果上修改参数
 - **THEN** 旧结果不再对应当前参数，重新运行后展示新的实际产物
-
-### Requirement: 未实现方法说明
-特征提取与匹配页 SHALL 明确标注 denseSIFT、SURF、Haar-like 和 Fisher Vector 在本期未实现，且不得把这些方法显示为可运行实验；已在匹配拼接中接入的 SIFT 与已在图像分类中接入的 HOG、LBP、BoW+SVM SHALL 不再列为未实现方法。
-
-#### Scenario: 查看未实现方法
-- **WHEN** 用户在特征提取与匹配页或关于页查看尚未实现的特征方法说明
-- **THEN** 说明仅列出 denseSIFT、SURF、Haar-like 和 Fisher Vector，不把已有 SIFT 匹配或传统分类特征标为未实现

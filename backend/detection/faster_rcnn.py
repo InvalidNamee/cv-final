@@ -266,6 +266,8 @@ def detect(image, params, definition, weights, model, device, started, decode_ms
     before = _preview(image, candidates, resized)
 
     final_overlay = explain.draw_detections(image, detections)
+    resized_bgr = cv2.resize(image, (int(resized[1]), int(resized[0])), interpolation=cv2.INTER_LINEAR)
+    preprocess_preview = explain.png_base64(explain.resize_to_max(resized_bgr, 640)[0])
     nms = {
         "before": len(candidates),
         "keptIndices": kept,
@@ -301,6 +303,7 @@ def detect(image, params, definition, weights, model, device, started, decode_ms
                 "channelStats": explain.channel_stats(torch, normalized),
                 "minSize": int(model.transform.min_size[0]),
                 "maxSize": int(model.transform.max_size),
+                "imageBase64": preprocess_preview,
             },
             "backbone": {"stages": backbone, "residualStages": 4},
             "fpn": fpn,

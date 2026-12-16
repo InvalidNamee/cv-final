@@ -47,7 +47,7 @@ test('首页进入基础图像处理，导航标明当前页', async () => {
   wrapper.unmount()
 })
 
-test.each(['/missing', '/experiments/classic'])('未知地址 %s 提供可用的返回首页入口', async path => {
+test.each(['/missing', '/experiments/classic', '/experiments/traditional'])('未知地址 %s 提供可用的返回首页入口', async path => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })))
   const { wrapper, router } = await mountShell(path)
   expect(wrapper.get('main h1').text()).toBe('找不到页面')
@@ -153,7 +153,7 @@ test('关于页列出每种方法的用途和库调用', async () => {
   expect(rows).toContainEqual(['K-Means 聚类', '把特征样本归入 K 个中心', 'cv.kmeans'])
   expect(rows).toContainEqual(['YOLOv8n', '单阶段三尺度端到端检测', 'ultralytics.YOLO'])
   expect(rows).toContainEqual(['DeepLabV3 (ResNet-50)', 'ASPP 多尺度语义分割', 'torchvision.models.segmentation.deeplabv3_resnet50'])
-  expect(wrapper.get('#experiments').text()).toContain('本期未接入 denseSIFT')
+  expect(wrapper.find('.limits').exists()).toBe(false)
   expect(wrapper.get('#workflow').text()).toContain('浏览器使用 OpenCV.js')
   const sections = wrapper.findAll('.document section[id]')
   expect(wrapper.findAll('.contents a').map(link => [link.attributes('href'), link.text()])).toEqual(

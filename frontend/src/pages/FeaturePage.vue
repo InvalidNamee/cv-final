@@ -15,12 +15,4 @@ const { algorithmId, selectAlgorithm } = useAlgorithmRoute('features-algorithm',
   <PipelineWorkspace :registry="pipelineRegistry" category-id="feature-extraction" :database="experimentDatabase"
     :artifact-codec="openCvArtifactCodec" :algorithm-id="algorithmId" :executor-id="OPENCV_ENVIRONMENT.id"
     :load-demos="loadMatchingDemos" @select-algorithm="selectAlgorithm" />
-  <p class="module-note small muted">
-    本期未接入 denseSIFT、SURF、Haar-like 和 Fisher Vector。
-    <RouterLink to="/experiments/traditional">传统学习与降维（占位，暂未实现）</RouterLink>
-  </p>
 </template>
-
-<style scoped>
-.module-note { max-width: 1480px; margin: 0 auto; padding: 0 var(--space-4) var(--space-4); }
-</style>

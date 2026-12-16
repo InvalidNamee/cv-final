@@ -98,7 +98,16 @@ export interface ClassificationResult {
     stages: FeatureMapNode[]
     detailNodes?: Record<string, FeatureMapNode>
     residualInputs?: Record<string, FeatureMapNode & { sequenceShape: number[] }>
-    globalFeature: { layerName: string; shape: number[]; l2Norm: number; mean: number; std: number; activeRatio: number }
+    globalFeature: {
+      layerName: string
+      shape: number[]
+      l2Norm: number
+      mean: number
+      std: number
+      activeRatio: number
+      activationBins?: number[]
+      histRange?: [number, number]
+    }
   } | null
   gradCam: GradCam | null
   traditionalArtifacts: TraditionalArtifacts | null

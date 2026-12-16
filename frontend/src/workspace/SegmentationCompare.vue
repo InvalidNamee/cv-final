@@ -53,7 +53,7 @@ function foregroundClasses(result: SemanticOutputView) {
 </template>
 
 <style scoped>
-.segmentation-compare { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+.segmentation-compare { display: grid; gap: var(--space-3); padding: var(--space-3); min-width: 0; }
 .compare-head { display: grid; gap: var(--space-1); }
 .compare-head p { margin: 0; }
 .compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--space-3); }

@@ -172,7 +172,6 @@ export const routes: RouteRecordRaw[] = [
     meta: { section: 'detection' },
     beforeEnter: guardAlgorithm(detectionCategory.algorithmIds),
   },
-  { path: '/experiments/traditional', name: 'traditional', component: () => import('../pages/TraditionalPage.vue') },
   { path: '/about', name: 'about', component: () => import('../pages/AboutPage.vue'), meta: { title: '关于' } },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('../pages/NotFoundPage.vue') },
 ]

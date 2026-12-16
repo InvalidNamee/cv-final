@@ -165,7 +165,7 @@ function featureFusion(): Algorithm {
   const gy = imageNode('gy', '纵向梯度', signedGradient, '取绝对值显示。')
   const magnitude = imageNode('magnitude', '梯度幅值', gradient, '幅值超过 255 的位置以白色显示。')
   const angleNode = imageNode('angle', '梯度方向', angle, '由暗至亮对应 0°–360°。', '°', { scale: 255 / 360 })
-  const squared = artifactNode('squared', '平方幅值', squaredGradient, [view('pixel-grid', { data: 'squared' })])
+  const squared = imageNode('squared', '平方幅值', squaredGradient, '按幅值显示平方梯度。', undefined, { sqrt: true })
   const angleFrequency = artifactNode('angle-frequency', '方向直方图', frequencySchema, [
     view('histogram', { data: 'angle-frequency' }),
   ])

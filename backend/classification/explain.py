@@ -122,6 +122,13 @@ def feature_maps(torch, definition, outputs):
     norm, mean, std, active = torch.stack((
         vector.norm(), vector.mean(), vector.std(correction=0), (vector > 0).float().mean(),
     )).tolist()
+    flat = vector[0].detach().float().cpu().numpy()
+    low = float(flat.min()) if flat.size else 0.0
+    high = float(flat.max()) if flat.size else 0.0
+    hist_high = high if high - low > 1e-9 else low + 1e-6
+    counts, _ = np.histogram(flat, bins=24, range=(low, hist_high))
+    peak = int(counts.max()) or 1
+    activation_bins = [round(int(c) / peak, 4) for c in counts.tolist()]
     return {
         "stages": [stage_summary(torch, definition, stage, outputs[stage.layerName]) for stage in definition.stages],
         "detailNodes": {
@@ -131,6 +138,8 @@ def feature_maps(torch, definition, outputs):
         "globalFeature": {
             "layerName": definition.global_layer, "shape": list(vector.shape),
             "l2Norm": norm, "mean": mean, "std": std, "activeRatio": active,
+            "activationBins": activation_bins,
+            "histRange": [round(low, 4), round(high, 4)],
         },
     }
 

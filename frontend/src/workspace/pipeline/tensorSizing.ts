@@ -183,12 +183,12 @@ export function resolveTensorBoxSize(node: DataNode, runtime?: RuntimeSizingHint
     if (isVector) {
       const boxHeight = clamp(Math.round(54 + Math.log2(c + 1) * 3.1), 62, 90)
       const boxWidth = 14
-      const boxDepth = 18
+      const boxDepth = 52
       return {
         boxWidth,
         boxHeight,
         boxDepth,
-        layoutWidth: Math.max(82, boxWidth + 56),
+        layoutWidth: Math.max(88, Math.round(boxWidth + boxDepth * 0.48 + 38)),
         layoutHeight: boxHeight + 50,
         style: baseStyle,
         shape: effectiveShape,

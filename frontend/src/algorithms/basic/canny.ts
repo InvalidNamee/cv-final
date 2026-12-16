@@ -78,7 +78,7 @@ export const canny: Algorithm = {
       withTrace(imageNode(nodes.magnitude, '梯度幅值', gradient, '幅值超过 255 的位置以白色显示。'),
         'polar', { gx: nodes.gx, gy: nodes.gy, magnitude: nodes.magnitude, angle: nodes.angle, squared: nodes.squared }),
       imageNode(nodes.angle, '梯度方向', angle, '由暗至亮对应 0°–360°，平坦区域的方向无实际含义。', '°', { scale: 255 / 360 }),
-      { id: nodes.squared, label: '平方幅值', schema: squaredGradient, renderers: [] },
+      imageNode(nodes.squared, '平方幅值', squaredGradient, '按幅值显示平方梯度。', undefined, { sqrt: true }),
       withTrace(imageNode(nodes.thinned, '细化图', squaredGradient, '按幅值显示候选边缘。', undefined, { sqrt: true }),
         'nonmax', { angle: nodes.angle, squared: nodes.squared, thinned: nodes.thinned }),
       withTrace(imageNode(nodes.classes, '强弱边缘图', classifiedEdges, '白：强边缘，灰：弱边缘，黑：背景。'),

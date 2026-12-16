@@ -216,15 +216,6 @@ test('状态行以状态标签和素材名标签显示，不用「 · 」拼接�
 })
 
 
-test('特征页面的未实现说明只列出仍缺少的方法', async () => {
-  const { default: FeaturePage } = await import('../../src/pages/FeaturePage.vue')
-  const wrapper = mount(FeaturePage, { global: { stubs: { PipelineWorkspace: true, RouterLink: true } } })
-  const note = wrapper.get('.module-note').text()
-  expect(note).toContain('本期未接入 denseSIFT、SURF、Haar-like 和 Fisher Vector')
-  expect(note).not.toMatch(/LBP|HOG|[、\s]SIFT/)
-  wrapper.unmount()
-})
-
 test('步骤详情面板按「原理」「代码」「可视化」三栏组织且预处理表采用统一主题样式', async () => {
   const { default: StepDetailPanel } = await import('../../src/workspace/inspector/StepDetailPanel.vue')
   const { default: PreprocessingStatsRenderer } = await import('../../src/renderers/classification/PreprocessingStatsRenderer.vue')

@@ -129,10 +129,6 @@ onUnmounted(() => {
             </tbody>
           </table>
         </div>
-        <p class="small muted limits">
-          本期未接入 denseSIFT、SURF、Haar-like 和 Fisher Vector；独立的传统学习与降维实验（PCA/LDA/ICA 等）本期未实现。
-          <RouterLink to="/experiments/traditional">查看占位说明</RouterLink>。
-        </p>
       </section>
       <section id="source">
         <h2>源代码</h2>
@@ -217,7 +213,6 @@ onUnmounted(() => {
 .scope h3 a:hover { text-decoration: underline; text-underline-offset: .2em; }
 .scope h3 i { font-size: .8em; }
 .scope + .scope { margin-top: 1.2rem; }
-.limits { margin-top: 1rem; }
 #source :deep(.p-card) { background: var(--color-bg); border: 1px solid var(--color-line); box-shadow: none; }
 .scope { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--space-2); }
 .method-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .89rem; overflow-wrap: anywhere; }

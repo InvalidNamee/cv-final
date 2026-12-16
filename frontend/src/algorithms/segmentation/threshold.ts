@@ -5,7 +5,7 @@ import {
 } from './shared'
 
 const gray = segmentationArtifactNode('gray', '灰度与直方图', 'imageBase64')
-const source = segmentationArtifactNode('source', '阈值来源')
+const source = segmentationArtifactNode('source', '阈值来源', 'thresholdMapBase64')
 const mask = segmentationArtifactNode('mask', '二值掩码', 'imageBase64')
 const binary = segmentationOutputNode('binary-result', '二值分割结果')
 

@@ -5,7 +5,7 @@ import {
 } from './shared'
 
 const samples = segmentationArtifactNode('samples', '像素采样', 'imageBase64')
-const clusters = segmentationArtifactNode('clusters', '聚类标签与中心', 'labelsBase64')
+const clusters = segmentationArtifactNode('clusters', '聚类标签与中心', 'imageBase64')
 const regions = segmentationOutputNode('clusters-result', '颜色区域')
 
 export const colorKmeansAlgorithm = buildSegmentationAlgorithm({

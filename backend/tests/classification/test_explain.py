@@ -147,6 +147,10 @@ def test_stage_shapes_grad_cam_target_and_concurrent_hook_isolation(runtime, alg
         assert maps["globalFeature"]["shape"] == [1, VECTORS[algorithm]]
         assert maps["globalFeature"]["layerName"] == definition.global_layer
         assert maps["globalFeature"]["l2Norm"] > 0
+        bins = maps["globalFeature"]["activationBins"]
+        assert len(bins) == 24 and max(bins) == 1.0 and all(0.0 <= b <= 1.0 for b in bins)
+        hist_range = maps["globalFeature"]["histRange"]
+        assert len(hist_range) == 2 and hist_range[0] <= hist_range[1]
         assert cam["targetClassIndex"] == target
         assert cam["layerName"] == definition.grad_cam_layer
         assert decode_png(cam["heatmapBase64"]).shape == (224, 224, 3)

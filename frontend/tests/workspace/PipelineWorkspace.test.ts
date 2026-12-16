@@ -413,3 +413,27 @@ test('选择素材弹窗保留当前输入，明确取帧才替换并返回工�
   expect(document.activeElement).toBe(button('选择素材').element)
   wrapper.unmount()
 })
+
+test('after-workspace 插槽放入中间区域并与 output 同列对齐', () => {
+  const registry = testCannyRegistry()
+  const withoutSlot = mount(PipelineWorkspace, {
+    props: { registry, algorithmId: 'canny', executorId: OPENCV_ENVIRONMENT.id },
+    attachTo: document.body,
+    global: { plugins: [PrimeVue], stubs: { teleport: true } },
+  })
+  expect(withoutSlot.get('.workspace-layout').classes()).not.toContain('has-after')
+  expect(withoutSlot.find('.workspace-after').exists()).toBe(false)
+  withoutSlot.unmount()
+
+  const withSlot = mount(PipelineWorkspace, {
+    props: { registry, algorithmId: 'canny', executorId: OPENCV_ENVIRONMENT.id },
+    slots: { 'after-workspace': '<div class="compare-probe">对照区</div>' },
+    attachTo: document.body,
+    global: { plugins: [PrimeVue], stubs: { teleport: true } },
+  })
+  const layout = withSlot.get('.workspace-layout')
+  expect(layout.classes()).toContain('has-after')
+  const after = layout.get('.workspace-after')
+  expect(after.find('.compare-probe').exists()).toBe(true)
+  withSlot.unmount()
+})

@@ -127,6 +127,7 @@ export interface FasterPreprocessArtifact {
   channelStats: Record<'R' | 'G' | 'B', { min: number; max: number; mean: number; std: number }>
   minSize: number
   maxSize: number
+  imageBase64?: string
 }
 
 export interface YoloPreprocessArtifact {

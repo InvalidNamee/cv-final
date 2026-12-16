@@ -521,3 +521,77 @@ test('过渡过程中连续切换折叠与展开，从当前插值状态衔接�
     vi.useRealTimers()
   }
 })
+
+test('深度分类全局特征、阈值来源多模式切换及非图像折叠阶段均展示真实数据预览', async () => {
+  const store = createDataStore({ createObjectURL: () => 'blob:actual-preview', revokeObjectURL: vi.fn() })
+  const owner = store.createOwner('preview-completeness')
+
+  const resProj = projectPipeline(pipelineRegistry.resolve('resnet18', 'python-backend'))
+  const resWrapper = mount(PipelineGraph, {
+    attachTo: document.body,
+    props: { projection: resProj, registry: pipelineRegistry, store, refs: {} },
+  })
+  try {
+    await settleLayout(resWrapper)
+    const gfRef = store.put(owner, {
+      schema: { type: 'classification-global-feature' },
+      value: { l2Norm: 10, mean: 0.4, std: 0.2, activeRatio: 0.75, activationBins: [0.2, 0.9, 1.0, 0.3] },
+    })
+    const predRef = store.put(owner, {
+      schema: { type: 'classification-predictions' },
+      value: { predictions: [{ classIndex: 1, label: 'cat', labelZh: '猫', logit: 9, score: 0.91 }] },
+    })
+    await resWrapper.setProps({ refs: { 'global-feature': gfRef, predictions: predRef } })
+    await flushPromises()
+    expect(resWrapper.find('[data-node="global-feature"] [data-mini-preview="hist"] rect').exists()).toBe(true)
+    expect(resWrapper.find('[data-node="predictions"] [data-mini-preview="ranked-bars"] rect').exists()).toBe(true)
+  } finally {
+    resWrapper.unmount()
+  }
+
+  const thProj = projectPipeline(pipelineRegistry.resolve('threshold', 'python-backend'))
+  const thWrapper = mount(PipelineGraph, {
+    attachTo: document.body,
+    props: { projection: thProj, registry: pipelineRegistry, store, refs: {} },
+  })
+  try {
+    await settleLayout(thWrapper)
+    const otsuRef = store.put(owner, {
+      schema: { type: 'segmentation-artifact' },
+      value: { kind: 'source', mode: 'otsu', threshold: 120, candidates: [{ threshold: 60, variance: 15 }, { threshold: 120, variance: 85 }] },
+    })
+    await thWrapper.setProps({ refs: { source: otsuRef } })
+    await flushPromises()
+    expect(thWrapper.find('[data-node="source"] [data-mini-preview="curve"] polyline').exists()).toBe(true)
+
+    const adaptiveRef = store.put(owner, {
+      schema: { type: 'segmentation-artifact' },
+      value: { kind: 'source', mode: 'adaptive', thresholdMapBase64: 'iVBORw0KGgo=' },
+    })
+    await thWrapper.setProps({ refs: { source: adaptiveRef } })
+    await flushPromises()
+    expect(thWrapper.find('[data-node="source"] img').exists()).toBe(true)
+    expect(thWrapper.find('[data-node="source"] [data-mini-preview]').exists()).toBe(false)
+  } finally {
+    thWrapper.unmount()
+  }
+
+  const ffProj = projectPipeline(pipelineRegistry.resolve('feature-fusion', 'opencv-wasm'))
+  const ffWrapper = mount(PipelineGraph, {
+    attachTo: document.body,
+    props: { projection: ffProj, registry: pipelineRegistry, store, refs: {}, collapsedStages: new Set(['gray-branch']) },
+  })
+  try {
+    await settleLayout(ffWrapper)
+    const normRef = store.put(owner, {
+      schema: { type: 'series', shape: [256], dtype: 'float32' },
+      value: { rows: 256, cols: 1, channels: () => 1, data32F: Array.from({ length: 256 }, (_, i) => i + 1) },
+    })
+    await ffWrapper.setProps({ refs: { 'gray-normalized': normRef } })
+    await flushPromises()
+    expect(ffWrapper.find('[data-node="stage:gray-branch"] .stage-preview-grid [data-mini-preview="heatmap"]').exists()).toBe(true)
+  } finally {
+    ffWrapper.unmount()
+    store.release(owner)
+  }
+})

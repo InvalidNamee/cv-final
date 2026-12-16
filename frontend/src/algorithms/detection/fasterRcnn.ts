@@ -7,7 +7,7 @@ import {
   input, output, step,
 } from './shared'
 
-const preprocess = detectionArtifactNode(preprocessPort.id, '输入标准化')
+const preprocess = detectionArtifactNode(preprocessPort.id, '输入标准化', 'imageBase64')
 const layers = layerPorts.map((port, index) => ({
   ...detectionArtifactNode(port.id, `C${index + 2} · Layer${index + 1}`, 'imageBase64'),
   visual: { role: 'conv' as const },

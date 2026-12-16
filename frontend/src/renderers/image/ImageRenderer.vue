@@ -57,8 +57,9 @@ watch([() => props.bindings.image, () => props.config], ([source, config], _, on
     skipped.value = '已跳过'
     return
   }
-  if (typeof options?.pngField === 'string' && (!raw || typeof raw !== 'object' || typeof (raw as Record<string, unknown>)[options.pngField] !== 'string')) {
-    return
+  if (typeof options?.pngField === 'string') {
+    const fieldVal = raw && typeof raw === 'object' ? (raw as Record<string, unknown>)[options.pngField] : undefined
+    if (typeof fieldVal !== 'string' || fieldVal.length === 0) return
   }
   const variant = config.rendererId + ':' + JSON.stringify(options ?? {})
   void Promise.resolve().then(() => {

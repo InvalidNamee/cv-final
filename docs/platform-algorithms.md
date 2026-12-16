@@ -38,7 +38,7 @@
 | 6 | 人脸检测与识别 | `/experiments/face` + `backend/face/` | 扩展 | 单图 / 视频帧 + 小型本地人脸库 | 后端 OpenCV-Python | 待实现（扩展） | 扩展模块 |
 | 7 | 目标跟踪 | `/experiments/tracking` + `backend/tracking/` | 扩展 | 本地 / 内置短视频 + 首帧目标框 | 后端 OpenCV-contrib | 待实现（扩展） | 扩展模块 |
 
-> **说明**：原「经典实验」（`/experiments/classic`）直接删除并复用归位至第 1、2 类；现有「传统学习与降维」（`/experiments/traditional`）维持教学原理占位说明，不作为可运行分类。
+> **说明**：原「经典实验」（`/experiments/classic`）直接删除并复用归位至第 1、2 类；「传统学习与降维」占位页（`/experiments/traditional`）已移除，不作为可运行分类。
 
 ---
 
@@ -209,7 +209,7 @@ backend/
 
 ## 11. 明确不纳入本平台范围的课程项
 
-- 传统学习在线训练调参系统与模型微调训练平台（[传统学习页](../frontend/src/pages/TraditionalPage.vue) 保持静态原理占位）；
+- 传统学习在线训练调参系统、独立传统降维与模型微调训练平台；
 - 第 8 章人体动作识别 / 时空定位 / 骨骼姿态估计；
 - 指纹、虹膜生物特征识别；
 - 第 1 章概述中的三维重建（NeRF、3D Gaussian Splatting）、生成式图像合成（GAN、VAE、扩散模型）与多模态大模型（CLIP、VQA）；

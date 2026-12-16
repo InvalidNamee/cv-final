@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, useSlots, watch } from 'vue'
 import 'katex/dist/katex.min.css'
 import 'primeicons/primeicons.css'
 import './workbench.css'
@@ -14,6 +14,8 @@ import WorkspaceToolbar from './toolbar/WorkspaceToolbar.vue'
 import type { WorkspaceProps } from './workspaceProps'
 
 const props = defineProps<WorkspaceProps>()
+const slots = useSlots()
+const hasAfterWorkspace = computed(() => Boolean(slots['after-workspace']))
 const emit = defineEmits<{ 'select-algorithm': [algorithmId: string, categoryId?: string] }>()
 const selection = shallowRef<{ algorithmId: string; categoryId?: string }>()
 watch(() => [props.algorithmId, props.categoryId], () => { selection.value = undefined })
@@ -52,7 +54,7 @@ function selectAlgorithm(node: TreeNode) {
 
 <template>
   <main class="page pipeline-workspace">
-    <div class="workspace-layout" :class="{ 'library-collapsed': !ui.libraryOpen.value, 'inspector-collapsed': !ui.inspectorOpen.value, narrow: ui.narrow.value }">
+    <div class="workspace-layout" :class="{ 'library-collapsed': !ui.libraryOpen.value, 'inspector-collapsed': !ui.inspectorOpen.value, 'has-after': hasAfterWorkspace, narrow: ui.narrow.value }">
       <WorkspaceToolbar ref="toolbarRef" :running="toolbarState.running" :ready="toolbarState.ready"
         :has-next-step="toolbarState.hasNextStep" :next-step-label="toolbarState.nextStepLabel"
         :has-parameters="toolbarState.hasParameters" :has-database="!!database" :narrow="ui.narrow.value"
@@ -67,14 +69,16 @@ function selectAlgorithm(node: TreeNode) {
         v-model:inspector-open="ui.inspectorOpen.value" v-model:drawer="ui.drawer.value"
         @source-change="activeSource = $event" @toolbar-state="toolbarState = $event"
         @focus-sample="toolbarRef?.focusSampleButton()" @focus-cache="toolbarRef?.focusCacheButton()" />
+      <div v-if="hasAfterWorkspace" class="workspace-after">
+        <slot name="after-workspace" :sample-id="activeSource?.sample.id" :run="sessionRef?.currentRun"
+          :output="sessionRef?.finalOutput" />
+      </div>
     </div>
     <Drawer v-if="ui.narrow.value" :visible="ui.drawer.value === 'library'" header="算法" :pt="{ root: { 'aria-label': '算法' } }" position="left"
       @update:visible="visible => { if (!visible && ui.drawer.value === 'library') ui.drawer.value = undefined }">
       <AlgorithmTree v-model:expanded-keys="ui.expandedGroups.value" :selection-keys="ui.selectedAlgorithm.value"
         :tree="ui.tree.value" @select="selectAlgorithm" />
     </Drawer>
-    <slot name="after-workspace" :sample-id="activeSource?.sample.id" :run="sessionRef?.currentRun"
-      :output="sessionRef?.finalOutput" />
   </main>
 </template>
 
@@ -94,12 +98,30 @@ function selectAlgorithm(node: TreeNode) {
 }
 .library-collapsed { --library: var(--wb-rail-width, 44px); }
 .inspector-collapsed { --inspector: var(--wb-rail-width, 44px); }
+.workspace-layout.has-after {
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas:
+    "toolbar toolbar toolbar"
+    "library output inspector"
+    "library after inspector";
+}
+.workspace-after {
+  grid-area: after;
+  min-width: 0;
+}
 @media (max-width: 800px) {
   .workspace-layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "toolbar"
       "output";
+  }
+  .workspace-layout.has-after {
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas:
+      "toolbar"
+      "output"
+      "after";
   }
   .pipeline-workspace { padding-inline: var(--space-2); }
 }

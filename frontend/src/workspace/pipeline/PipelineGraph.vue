@@ -14,6 +14,7 @@ import {
 } from 'vue'
 import { Box, Maximize2, Minimize2, RotateCcw } from 'lucide-vue-next'
 import type { DataStore } from '../../core/data/store'
+import type { RuntimeValue } from '../../core/execution/contracts'
 import type { PipelineProjection, ProjectedStage } from '../../core/pipeline/projection'
 import type { RuntimeRegistry } from '../../core/registry/registry'
 import type { DataRef } from '../../core/schema/data'
@@ -311,6 +312,32 @@ function thumbnail(node: DataNode) {
   return renderer ? { ...node, defaultRenderer: renderer.rendererId, renderers: [renderer] } : undefined
 }
 
+function hasAvailableThumbnailImage(node: DataNode, artifact?: RuntimeValue): boolean {
+  const thumb = thumbnail(node)
+  if (!thumb || !artifact) return false
+  const value = artifact.value
+  if (value && typeof value === 'object' && 'skipped' in value && (value as { skipped?: boolean }).skipped) {
+    return false
+  }
+  const pngField = thumb.renderers[0]?.options?.pngField
+  if (typeof pngField === 'string') {
+    const fieldVal = value && typeof value === 'object' ? (value as Record<string, unknown>)[pngField] : undefined
+    return typeof fieldVal === 'string' && fieldVal.length > 0
+  }
+  if (value && typeof value === 'object' && !(value instanceof Blob) && !('rows' in value)) {
+    const record = value as Record<string, unknown>
+    if (record.kind === 'png-base64') return typeof record.base64 === 'string' && record.base64.length > 0
+    return false
+  }
+  return true
+}
+
+function dataFaceAspect(node: SceneNode): number {
+  const w = node.metrics.boxDepth * RIGHT_FACE_SCREEN_SCALE
+  const h = Math.max(1, node.metrics.boxHeight)
+  return w / h
+}
+
 const dataNodeMap = computed(() => {
   const map = new Map<string, DataNode>()
   for (const d of props.projection.inputs) map.set(d.id, d)
@@ -322,93 +349,234 @@ const dataNodeMap = computed(() => {
   return map
 })
 
-function stagePreviewItems(stage: ProjectedStage): Array<{ id: string; node: DataNode }> {
-  const result: Array<{ id: string; node: DataNode }> = []
-  for (const id of stage.previewNodeIds) {
-    const node = dataNodeMap.value.get(id)
-    const thumb = node ? thumbnail(node) : undefined
-    if (thumb && props.refs[id]) result.push({ id, node: thumb })
+function stagePreviewItems(stage: ProjectedStage): Array<{ id: string; node?: DataNode; mini?: MiniPreviewModel }> {
+  const result: Array<{ id: string; node?: DataNode; mini?: MiniPreviewModel }> = []
+  const candidateIds = stage.previewNodeIds.some(id => props.refs[id])
+    ? stage.previewNodeIds
+    : stage.outputNodeIds
+  for (const id of candidateIds) {
+    const dataNode = dataNodeMap.value.get(id)
+    const refItem = props.refs[id]
+    if (!dataNode || !refItem) continue
+    const artifact = props.store.read(refItem)
+    if (hasAvailableThumbnailImage(dataNode, artifact)) {
+      const thumb = thumbnail(dataNode)
+      if (thumb) result.push({ id, node: thumb })
+    } else {
+      const mini = buildMiniPreview(pipelineIcon(dataNode), artifact, inputBounds.value)
+      if (mini) result.push({ id, mini })
+    }
     if (result.length >= 4) break
   }
   return result
 }
 
-function miniToCanvas(model: MiniPreviewModel): HTMLCanvasElement | undefined {
+function miniToCanvas(model: MiniPreviewModel, faceAspect = 100 / 84): HTMLCanvasElement | undefined {
   if (typeof document === 'undefined') return undefined
+  const aspect = Math.max(0.35, Math.min(2.2, faceAspect || 100 / 84))
+  const w = Math.max(112, Math.round(140 * Math.sqrt(aspect)))
+  const h = Math.max(112, Math.round(w / aspect))
   const canvas = document.createElement('canvas')
-  canvas.width = 100
-  canvas.height = model.kind === 'heatmap' ? 100 : 84
+  canvas.width = w
+  canvas.height = h
   const ctx = canvas.getContext('2d')
   if (!ctx) return undefined
   ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.fillRect(0, 0, w, h)
+
+  const padX = Math.max(6, Math.round(w * 0.06))
+  const padY = Math.max(8, Math.round(h * 0.09))
+  const innerW = w - padX * 2
+  const innerH = h - padY * 2
+  const palette = ['#255c99', '#198754', '#c27803', '#7b4ca0', '#0f766e', '#b45309']
+
   if (model.kind === 'hist') {
-    ctx.fillStyle = '#255c99'
-    const bw = Math.max(1.6, (88 / Math.max(1, model.bars.length)) * 0.78)
-    model.bars.forEach((h, i) => {
-      const bh = Math.max(2, h * 62)
-      ctx.fillRect(6 + (i / model.bars.length) * 88, 74 - bh, bw, bh)
+    const baseY = h - padY
+    ctx.strokeStyle = '#9aa7b8'
+    ctx.lineWidth = 1.2
+    ctx.beginPath()
+    ctx.moveTo(padX, baseY)
+    ctx.lineTo(w - padX, baseY)
+    ctx.stroke()
+
+    const count = Math.max(1, model.bars.length)
+    const bw = Math.max(2, (innerW / count) * 0.78)
+    model.bars.forEach((bar, i) => {
+      const bh = Math.max(3, bar * innerH)
+      ctx.fillStyle = model.colors?.[i] ?? '#255c99'
+      ctx.fillRect(padX + (i / count) * innerW, baseY - bh, bw, bh)
     })
+    if (model.thresholdPos !== undefined) {
+      const tx = padX + model.thresholdPos * innerW
+      ctx.save()
+      ctx.strokeStyle = '#c2410c'
+      ctx.lineWidth = 2
+      ctx.setLineDash([4, 3])
+      ctx.beginPath()
+      ctx.moveTo(tx, padY)
+      ctx.lineTo(tx, baseY + 2)
+      ctx.stroke()
+      ctx.restore()
+    }
   } else if (model.kind === 'curve' && model.points.length > 1) {
+    const baseY = h - padY
+    ctx.strokeStyle = '#9aa7b8'
+    ctx.lineWidth = 1.2
+    ctx.beginPath()
+    ctx.moveTo(padX, padY)
+    ctx.lineTo(padX, baseY)
+    ctx.lineTo(w - padX, baseY)
+    ctx.stroke()
+
+    ctx.fillStyle = 'rgba(37, 92, 153, 0.16)'
+    ctx.beginPath()
+    ctx.moveTo(padX, baseY)
+    model.points.forEach(pt => {
+      ctx.lineTo(padX + pt.x * innerW, baseY - pt.y * innerH)
+    })
+    ctx.lineTo(w - padX, baseY)
+    ctx.closePath()
+    ctx.fill()
+
     ctx.strokeStyle = '#255c99'
-    ctx.lineWidth = 2.2
+    ctx.lineWidth = 2.4
     ctx.beginPath()
     model.points.forEach((pt, idx) => {
-      const px = 6 + pt.x * 88
-      const py = 74 - pt.y * 62
+      const px = padX + pt.x * innerW
+      const py = baseY - pt.y * innerH
       if (idx === 0) ctx.moveTo(px, py)
       else ctx.lineTo(px, py)
     })
     ctx.stroke()
+
+    if (model.markerPos !== undefined) {
+      const mx = padX + model.markerPos * innerW
+      ctx.save()
+      ctx.strokeStyle = '#c2410c'
+      ctx.lineWidth = 2
+      ctx.setLineDash([4, 3])
+      ctx.beginPath()
+      ctx.moveTo(mx, padY)
+      ctx.lineTo(mx, baseY)
+      ctx.stroke()
+      ctx.restore()
+    }
   } else if (model.kind === 'heatmap') {
-    const cw = Math.max(1, 92 / model.cols - 0.5)
-    const ch = Math.max(1, 92 / model.rows - 0.5)
+    const gap = 1
+    const cw = Math.max(2, (w - padX * 2) / model.cols - gap)
+    const ch = Math.max(2, (h - padY * 2) / model.rows - gap)
     for (const cell of model.cells) {
       const alpha = (0.14 + Math.min(1, Math.abs(cell.norm)) * 0.78).toFixed(2)
       ctx.fillStyle = cell.norm < 0 ? `rgba(107, 56, 150, ${alpha})` : `rgba(37, 92, 153, ${alpha})`
-      ctx.fillRect(4 + (cell.c / model.cols) * 92, 4 + (cell.r / model.rows) * 92, cw, ch)
+      ctx.fillRect(padX + (cell.c / model.cols) * innerW, padY + (cell.r / model.rows) * innerH, cw, ch)
     }
   } else if (model.kind === 'scatter') {
+    ctx.fillStyle = '#f8fafc'
+    ctx.fillRect(padX, padY, innerW, innerH)
+    ctx.strokeStyle = '#d6dee8'
+    ctx.lineWidth = 1
+    ctx.strokeRect(padX, padY, innerW, innerH)
     ctx.fillStyle = '#b44d27'
     for (const pt of model.points) {
       ctx.beginPath()
-      ctx.arc(6 + pt.x * 88, 6 + pt.y * 72, 2, 0, Math.PI * 2)
+      ctx.arc(padX + pt.x * innerW, padY + pt.y * innerH, 2.4, 0, Math.PI * 2)
       ctx.fill()
     }
   } else if (model.kind === 'labels' && model.mode === 'grid') {
-    const palette = ['#255c99', '#198754', '#c27803', '#7b4ca0', '#0f766e', '#b45309']
-    const cw = Math.max(1, 92 / model.cols - 0.4)
-    const ch = Math.max(1, 76 / model.rows - 0.4)
+    const cw = Math.max(2, innerW / model.cols - 0.8)
+    const ch = Math.max(2, innerH / model.rows - 0.8)
     for (const cell of model.cells) {
       ctx.fillStyle = cell.group < 0 ? '#eef2f6' : palette[cell.group % palette.length]
-      ctx.fillRect(4 + (cell.c / model.cols) * 92, 4 + (cell.r / model.rows) * 76, cw, ch)
+      ctx.fillRect(padX + (cell.c / model.cols) * innerW, padY + (cell.r / model.rows) * innerH, cw, ch)
     }
   } else if (model.kind === 'labels') {
-    const palette = ['#255c99', '#198754', '#c27803', '#7b4ca0', '#0f766e', '#b45309']
-    const bw = Math.max(2, (88 / Math.max(1, model.bars.length)) * 0.78)
-    model.bars.forEach((h, i) => {
-      const bh = Math.max(2, h * 62)
+    const baseY = h - padY
+    const bw = Math.max(3, (innerW / Math.max(1, model.bars.length)) * 0.78)
+    model.bars.forEach((bar, i) => {
+      const bh = Math.max(3, bar * innerH)
       ctx.fillStyle = palette[i % palette.length]
-      ctx.fillRect(6 + (i / model.bars.length) * 88, 74 - bh, bw, bh)
+      ctx.fillRect(padX + (i / model.bars.length) * innerW, baseY - bh, bw, bh)
     })
+  } else if (model.kind === 'ranked-bars') {
+    const items = model.items.slice(0, 4)
+    const captionRoom = model.caption ? 18 : 0
+    const availH = Math.max(40, innerH - captionRoom)
+    const slotH = availH / Math.max(1, items.length)
+    const fontSize = Math.max(11, Math.min(14, Math.round(Math.min(w, slotH * 2.2) * 0.12)))
+    ctx.font = `600 ${fontSize}px system-ui, -apple-system, sans-serif`
+    ctx.textBaseline = 'top'
+    items.forEach((item, i) => {
+      const y = padY + i * slotH
+      ctx.fillStyle = '#334155'
+      ctx.fillText(item.label.slice(0, w < 125 ? 5 : 8), padX, y)
+      const barY = y + fontSize + 4
+      const barH = Math.max(5, Math.min(10, slotH - fontSize - 8))
+      ctx.fillStyle = '#e2e8f0'
+      ctx.fillRect(padX, barY, innerW, barH)
+      ctx.fillStyle = item.color ?? palette[i % palette.length]
+      ctx.fillRect(padX, barY, Math.max(6, item.value * innerW), barH)
+    })
+    if (model.caption) {
+      ctx.fillStyle = '#64748b'
+      ctx.font = '600 11px system-ui, -apple-system, sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'bottom'
+      ctx.fillText(model.caption, w / 2, h - 4)
+    }
+  } else if (model.kind === 'status') {
+    ctx.fillStyle = '#f8fafc'
+    ctx.fillRect(0, 0, w, h)
+    ctx.strokeStyle = '#e2e8f0'
+    ctx.lineWidth = 4
+    for (let offset = -h; offset < w + h; offset += 16) {
+      ctx.beginPath()
+      ctx.moveTo(offset, h)
+      ctx.lineTo(offset + h, 0)
+      ctx.stroke()
+    }
+    const accent = model.tone === 'skipped' ? '#9a5b13' : '#475569'
+    if (model.icon && typeof Path2D === 'function') {
+      ctx.save()
+      const iconSize = 24
+      ctx.translate(w / 2 - iconSize / 2, h / 2 - iconSize / 2 - 10)
+      ctx.strokeStyle = accent
+      ctx.lineWidth = 1.8
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.stroke(new Path2D(pipelineIconPaths[model.icon]))
+      ctx.restore()
+    }
+    ctx.fillStyle = accent
+    ctx.font = '600 13px system-ui, -apple-system, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(model.title, w / 2, model.icon ? h / 2 + 16 : h / 2)
   }
   return canvas
 }
 
-function buildMosaicCanvas(images: HTMLImageElement[], faceAspect: number): HTMLCanvasElement | undefined {
+function sourceSize(source: NodeTextureSource) {
+  return source instanceof HTMLImageElement
+    ? { width: source.naturalWidth, height: source.naturalHeight }
+    : { width: source.width, height: source.height }
+}
+
+function buildMosaicCanvas(images: NodeTextureSource[], faceAspect: number): HTMLCanvasElement | undefined {
   if (!images.length || typeof document === 'undefined') return undefined
   const canvas = document.createElement('canvas')
-  canvas.width = 128
-  canvas.height = Math.round(128 / Math.max(0.5, Math.min(2, faceAspect)))
+  canvas.width = 160
+  canvas.height = Math.round(160 / Math.max(0.5, Math.min(2, faceAspect)))
   const ctx = canvas.getContext('2d')
   if (!ctx) return undefined
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
-  const drawContained = (image: HTMLImageElement, x: number, y: number, width: number, height: number) => {
-    const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight)
-    const drawWidth = image.naturalWidth * scale
-    const drawHeight = image.naturalHeight * scale
-    ctx.drawImage(image, x + (width - drawWidth) / 2, y + (height - drawHeight) / 2, drawWidth, drawHeight)
+  const drawContained = (source: NodeTextureSource, x: number, y: number, width: number, height: number) => {
+    const { width: sw, height: sh } = sourceSize(source)
+    if (!sw || !sh) return
+    const scale = Math.min(width / sw, height / sh)
+    const drawWidth = sw * scale
+    const drawHeight = sh * scale
+    ctx.drawImage(source, x + (width - drawWidth) / 2, y + (height - drawHeight) / 2, drawWidth, drawHeight)
   }
   if (images.length === 1) {
     drawContained(images[0], 0, 0, canvas.width, canvas.height)
@@ -428,23 +596,36 @@ const nodeTextures = computed<Map<string, NodeTextureSource>>(() => {
   const map = new Map<string, NodeTextureSource>()
   if (!webglActive.value) return map
   for (const node of activeLayout.value.nodes) {
-    if (node.kind === 'data') {
-      const img = loadedImages[node.id]
-      if (img && img.complete && img.naturalWidth > 0) {
-        map.set(node.id, img)
+    if (node.kind === 'data' && node.data) {
+      const refItem = props.refs[node.id]
+      if (!refItem) continue
+      const artifact = props.store.read(refItem)
+      if (hasAvailableThumbnailImage(node.data, artifact)) {
+        const img = loadedImages[node.id]
+        if (img && img.complete && img.naturalWidth > 0) map.set(node.id, img)
         continue
       }
-      if (props.refs[node.id] && !thumbnail(node.data!)) {
-        const artifact = props.store.read(props.refs[node.id])
-        const mini = node.metrics.icon ? buildMiniPreview(node.metrics.icon, artifact, inputBounds.value) : undefined
-        const canvas = mini ? miniToCanvas(mini) : undefined
+      if (!mediaErrors[node.id]) {
+        const mini = buildMiniPreview(node.metrics.icon ?? 'data', artifact, inputBounds.value)
+        const canvas = mini ? miniToCanvas(mini, dataFaceAspect(node)) : undefined
         if (canvas) map.set(node.id, canvas)
       }
     } else if (node.kind === 'stage' && node.stageData) {
-      const imgs = stagePreviewItems(node.stageData)
-        .map(item => loadedImages[item.id])
-        .filter((img): img is HTMLImageElement => Boolean(img && img.complete && img.naturalWidth > 0))
-      const mosaic = node.compressed ? buildMosaicCanvas(imgs, node.compressed.boxDepth * RIGHT_FACE_SCREEN_SCALE / node.compressed.boxHeight) : undefined
+      const items = stagePreviewItems(node.stageData)
+      const faceAspect = node.compressed
+        ? (node.compressed.boxDepth * RIGHT_FACE_SCREEN_SCALE) / Math.max(1, node.compressed.boxHeight)
+        : 1
+      const sources: NodeTextureSource[] = []
+      for (const item of items) {
+        if (item.node) {
+          const img = loadedImages[item.id]
+          if (img && img.complete && img.naturalWidth > 0) sources.push(img)
+        } else if (item.mini) {
+          const canvas = miniToCanvas(item.mini, items.length === 1 ? faceAspect : 100 / 84)
+          if (canvas) sources.push(canvas)
+        }
+      }
+      const mosaic = node.compressed ? buildMosaicCanvas(sources, faceAspect) : undefined
       if (mosaic) map.set(node.id, mosaic)
     }
   }
@@ -460,11 +641,14 @@ const runningIds = computed(() => {
 })
 
 const canvasNodes = computed(() => displayLayout.value.nodes.map(node => {
-  const thumb = node.data && node.kind === 'data' ? thumbnail(node.data) : undefined
-  const icon = node.metrics.icon
   const refItem = props.refs[node.id]
   const artifact = node.kind === 'data' && refItem ? props.store.read(refItem) : undefined
-  const mini = node.kind === 'data' && !thumb && icon ? buildMiniPreview(icon, artifact, inputBounds.value) : undefined
+  const useThumb = Boolean(node.kind === 'data' && node.data && refItem && hasAvailableThumbnailImage(node.data, artifact))
+  const thumb = useThumb && node.data ? thumbnail(node.data) : undefined
+  const icon = node.metrics.icon
+  const mini = node.kind === 'data' && !useThumb && artifact && !mediaErrors[node.id]
+    ? buildMiniPreview(icon ?? 'data', artifact, inputBounds.value)
+    : undefined
   const anchor = anchors.value.get(node.key)
   const fallbackBox = {
     x: node.x,
@@ -774,14 +958,17 @@ onBeforeUnmount(() => {
               <span v-if="!webglActive && node.stagePreviews.length" class="stage-preview-grid" :class="{ 'is-single': node.stagePreviews.length === 1 }">
                 <span v-for="previewItem in node.stagePreviews" :key="previewItem.id" class="stage-preview-cell"
                   @load.capture="onMediaLoad(previewItem.id, $event)" @error.capture="onMediaError(previewItem.id, $event)">
-                  <PipelineDataView compact :node="previewItem.node" :registry="registry" :store="store" :refs="refs" />
+                  <PipelineDataView v-if="previewItem.node" compact :node="previewItem.node" :registry="registry" :store="store" :refs="refs" />
+                  <PipelineMiniPreview v-else-if="previewItem.mini" :model="previewItem.mini" />
                 </span>
               </span>
-              <span v-else-if="webglActive && node.stagePreviews.length" class="stage-hidden-loaders">
-                <span v-for="previewItem in node.stagePreviews" :key="previewItem.id"
-                  @load.capture="onMediaLoad(previewItem.id, $event)" @error.capture="onMediaError(previewItem.id, $event)">
-                  <PipelineDataView compact :node="previewItem.node" :registry="registry" :store="store" :refs="refs" />
-                </span>
+              <span v-else-if="webglActive && node.stagePreviews.some(p => p.node)" class="stage-hidden-loaders">
+                <template v-for="previewItem in node.stagePreviews" :key="previewItem.id">
+                  <span v-if="previewItem.node"
+                    @load.capture="onMediaLoad(previewItem.id, $event)" @error.capture="onMediaError(previewItem.id, $event)">
+                    <PipelineDataView compact :node="previewItem.node" :registry="registry" :store="store" :refs="refs" />
+                  </span>
+                </template>
               </span>
               <span v-else-if="!webglActive && node.compressed" class="compressed-strip">
                 <span v-for="(slice, idx) in node.compressed.slices" :key="slice.id + ':' + idx"

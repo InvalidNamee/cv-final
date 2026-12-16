@@ -47,6 +47,7 @@ def test_faster_rcnn_feature_pyramid_proposals_and_two_heads(deep_weights_ready)
     assert preprocess["tensorShape"][0] == 3
     assert preprocess["resizedShape"][0] == 1 and preprocess["resizedShape"][2] >= 800
     assert len(preprocess["mean"]) == 3 and len(preprocess["std"]) == 3
+    assert decoded(preprocess["imageBase64"]).shape[0] > 0
 
     backbone = result["artifacts"]["backbone"]["stages"]
     assert [stage["id"] for stage in backbone] == ["layer1", "layer2", "layer3", "layer4"]
