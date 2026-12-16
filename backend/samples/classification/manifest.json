@@ -1,0 +1,57 @@
+[
+  {
+    "filename": "chelsea.png",
+    "description": "虎斑猫 Chelsea 的近景",
+    "source": "https://scikit-image.org/docs/0.25.x/api/skimage.data.html#skimage.data.chelsea",
+    "license": "CC0-1.0",
+    "author": "Stefan van der Walt",
+    "referenceClass": {
+      "classIndex": 281,
+      "label": "tabby"
+    }
+  },
+  {
+    "filename": "coffee.png",
+    "description": "桌上的白色咖啡杯",
+    "source": "https://scikit-image.org/docs/0.25.x/api/skimage.data.html#skimage.data.coffee",
+    "license": "CC0-1.0",
+    "author": "Rachel Michetti",
+    "referenceClass": {
+      "classIndex": 504,
+      "label": "coffee mug"
+    }
+  },
+  {
+    "filename": "clock_motion.png",
+    "description": "带有运动模糊的挂钟",
+    "source": "https://scikit-image.org/docs/0.25.x/api/skimage.data.html#skimage.data.clock",
+    "license": "Public Domain",
+    "author": "scikit-image 示例素材",
+    "referenceClass": {
+      "classIndex": 892,
+      "label": "wall clock"
+    }
+  },
+  {
+    "filename": "chapel.jpg",
+    "description": "Pompion Hill 礼拜堂",
+    "source": "https://www.loc.gov/resource/hhh.sc0340.photos/?sp=1",
+    "license": "Public Domain (U.S. Government)",
+    "author": "Thomas T. Waterman / Historic American Buildings Survey",
+    "referenceClass": {
+      "classIndex": 497,
+      "label": "church"
+    }
+  },
+  {
+    "filename": "parachutes.jpg",
+    "description": "Orion 飞船的降落伞",
+    "source": "https://www.nasa.gov/image-article/orion-under-three-main-parachutes/",
+    "license": "Public Domain (NASA)",
+    "author": "NASA / James Blair",
+    "referenceClass": {
+      "classIndex": 701,
+      "label": "parachute"
+    }
+  }
+]

@@ -1,0 +1,18 @@
+[
+  {
+    "id": "texture",
+    "title": "纹理图重叠视角",
+    "description": "同一张项目样例经重叠裁剪，图 B 另做小幅透视变换。",
+    "imageA": "texture-a.jpg",
+    "imageB": "texture-b.png",
+    "source": "frontend/public/samples/feature-texture.png"
+  },
+  {
+    "id": "details",
+    "title": "细节图倾斜视角",
+    "description": "同一张项目样例经重叠裁剪，图 B 另做小幅透视变换。",
+    "imageA": "details-a.jpg",
+    "imageB": "details-b.png",
+    "source": "frontend/public/samples/basic-detail.png"
+  }
+]
