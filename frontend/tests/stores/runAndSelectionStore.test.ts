@@ -63,8 +63,26 @@ test('run-store and selection-store manage parameters, step cursor, and detail n
   expect(selectionStore.selectedData.value?.id).toBe('gray')
   expect(selectionStore.detailNodes.value).toHaveLength(1)
 
+  selectionStore.selectNode('corners')
+  selectionStore.collapseStage('selection')
+  runStore.resetParameters()
+  expect(selectionStore.isStageCollapsed('selection')).toBe(true)
+  expect(selectionStore.selectedId.value).toBe('corners')
   selectionStore.dispose()
   runStore.dispose()
+})
+
+test('选择变换主图时可看同一步的矩阵，单选矩阵时仅展示矩阵', () => {
+  const plan = pipelineRegistry.resolve('geometric-normalize', OPENCV_ENVIRONMENT.id)
+  const selection = useSelectionStore({
+    plan, projection: projectPipeline(plan), fields: [], store: createDataStore(),
+    source: ref(), refs: computed(() => ({})), readValues: () => ({}),
+  })
+  selection.selectNode('normalized')
+  expect(selection.detailNodes.value.map(entry => entry.data.id)).toEqual(['normalized', 'transform'])
+  selection.selectNode('transform')
+  expect(selection.detailNodes.value.map(entry => entry.data.id)).toEqual(['transform'])
+  selection.dispose()
 })
 
 test('selection-store 初始化默认折叠阶段，支持模块摘要、展开并选中及全部展开收起', () => {
@@ -102,29 +120,31 @@ test('selection-store 初始化默认折叠阶段，支持模块摘要、展开�
     onSelectOperation: id => runStore.setStepCursor(id),
   })
 
-  expect(selection.collapsedStages.value.has('gabor-filter-bank')).toBe(true)
-  expect(selection.selectedStage.value?.id).toBe('gabor-filter-bank')
-  expect(selection.selectedOperationIds.value).toHaveLength(8)
+  expect([...selection.collapsedStages.value]).toEqual(['direction-1', 'direction-2', 'direction-3'])
+  expect(selection.selectedOperation.value?.id).toBe('gabor-kernel-0')
+  selection.selectNode('stage:direction-2')
+  expect(selection.selectedStage.value?.id).toBe('direction-2')
+  expect(selection.selectedOperationIds.value).toHaveLength(2)
   expect(selection.detailNodes.value.some(entry => entry.data.id === 'gray')).toBe(true)
-  expect(selection.detailNodes.value.some(entry => entry.data.id === 'response-0')).toBe(true)
+  expect(selection.detailNodes.value.some(entry => entry.data.id === 'response-2')).toBe(true)
 
-  selection.expandStageAndSelect('gabor-filter-bank', 'gabor-kernel-2')
-  expect(selection.collapsedStages.value.has('gabor-filter-bank')).toBe(false)
+  selection.expandStageAndSelect('direction-2', 'gabor-kernel-2')
+  expect(selection.collapsedStages.value.has('direction-2')).toBe(false)
   expect(selection.selectedOperation.value?.id).toBe('gabor-kernel-2')
   expect(selection.selectedOperationIds.value).toEqual(['gabor-kernel-2'])
 
-  selection.collapseStage('gabor-filter-bank')
-  expect(selection.collapsedStages.value.has('gabor-filter-bank')).toBe(true)
-  expect(selection.selectedStage.value?.id).toBe('gabor-filter-bank')
+  selection.collapseStage('direction-2')
+  expect(selection.collapsedStages.value.has('direction-2')).toBe(true)
+  expect(selection.selectedStage.value?.id).toBe('direction-2')
 
   selection.expandAllStages()
   expect(selection.collapsedStages.value.size).toBe(0)
   expect(selection.selectedStage.value).toBeUndefined()
-  expect(selection.selectedOperation.value?.id).toBe('gabor-kernel-0')
+  expect(selection.selectedOperation.value?.id).toBe('gabor-kernel-2')
 
   selection.collapseAllStages()
-  expect(selection.collapsedStages.value.has('gabor-filter-bank')).toBe(true)
-  expect(selection.selectedStage.value?.id).toBe('gabor-filter-bank')
+  expect(selection.collapsedStages.value.has('direction-2')).toBe(true)
+  expect(selection.selectedStage.value?.id).toBe('direction-2')
 
   selection.dispose()
   runStore.dispose()

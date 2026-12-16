@@ -147,10 +147,11 @@ test('incompatible algorithm keeps pure label with separate muted tag and uses l
   })
 
   expect(wrapper.findAll('svg[data-tree-chevron]').length).toBeGreaterThan(0)
-  expect(wrapper.findAll('.compat-tag').length).toBeGreaterThan(0)
-  expect(wrapper.get('.compat-tag').text()).toBe('需换素材')
+  expect(wrapper.text()).not.toContain('需换素材')
+  expect(wrapper.findAll('.compat-tag')).toHaveLength(0)
 
-  const css = readFileSync(resolve(process.cwd(), 'src/workspace/sidebar/AlgorithmSidebar.vue'), 'utf8')
+  const css = readFileSync(resolve(process.cwd(), 'src/workspace/sidebar/AlgorithmTree.vue'), 'utf8')
+  expect(css).toContain('.p-tree-node-content.p-tree-node-selected::before')
   expect(css).toContain('.p-tree-node-content:hover')
   expect(css).toContain('.p-tree-node:not(.p-tree-node-leaf) > .p-tree-node-content:hover')
 

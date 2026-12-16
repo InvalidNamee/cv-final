@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { canny } from '../../src/algorithms/edge-detection/canny'
+import { canny } from '../../src/algorithms/basic/canny'
 import { pipelineRegistrations } from '../../src/app/pipelineRegistry'
 import { createPipelineRegistry } from '../../src/core/registry/registry'
 import { bindSample } from '../../src/core/compatibility/sample-validator'
@@ -89,4 +89,25 @@ test('ProjectedStage 排除最终输出节点并计算跨边界输入输出与�
   expect(finalStage.schematic.nodes.some(n => n.id === 'thin-edges' && n.kind === 'op')).toBe(true)
   expect(finalStage.schematic.nodes.some(n => n.id === 'thinned' && n.kind === 'data')).toBe(true)
   expect(finalStage.schematic.edges.some(e => e.from === 'thin-edges' && e.to === 'thinned')).toBe(true)
+})
+
+test('阶段校验拒绝遗漏输入输出、伪造依赖、外部预览和操作重复', () => {
+  const [first, ...rest] = graph.stages
+  const validate = (delta: Partial<typeof first>) => () =>
+    testCannyRegistry(withGraph({ stages: [{ ...first, ...delta }, ...rest] })).resolve('canny', 'opencv-wasm')
+  expect(validate({ inputNodeIds: [] })).toThrow('stages/preprocess/original')
+  expect(validate({ outputNodeIds: [] })).toThrow('stages/preprocess/smooth')
+  expect(validate({ inputNodeIds: ['original', 'edges'] })).toThrow('stages/preprocess/edges')
+  expect(validate({ previewNodeIds: ['edges'] })).toThrow('stages/preprocess/edges')
+  expect(validate({ dataNodeIds: ['edges'] })).toThrow('数据与本阶段无关')
+  expect(validate({ steps: rest[0].steps })).toThrow('步骤引用了其他阶段的操作')
+  expect(validate({ operationNodeIds: [...first.operationNodeIds, 'to-gray'] })).toThrow('操作已归属')
+})
+
+test('对比度调整的最终图在本阶段内复用，不能形成外部输入', async () => {
+  const { pipelineRegistry } = await import('../../src/app/pipelineRegistry')
+  const { projectPipeline } = await import('../../src/core/pipeline/projection')
+  const stage = projectPipeline(pipelineRegistry.resolve('contrast-adjust', 'opencv-wasm')).stages[0]
+  expect(stage.inputNodeIds).toEqual(['original'])
+  expect(stage.outputNodeIds).toEqual(['adjusted'])
 })

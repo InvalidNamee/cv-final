@@ -1,5 +1,5 @@
 import type { Algorithm, Stage, StageStep } from '../../core/schema/pipeline'
-import { artifactNode, artifactView as view, classicImageContract, imageNode, input, output } from '../classicImage'
+import { artifactNode, artifactView as view, classicImageContract, imageNode, input, output } from '../shared/classicImage'
 import { angle, binary, classifiedEdges, edgeThresholds, gradient, gray, rgba, signedGradient, squaredGradient } from '../../operations/opencv/definitions'
 import { componentSchema, kernelSchema, responseSchema } from '../../operations/opencv/teaching'
 
@@ -48,7 +48,7 @@ export const canny: Algorithm = {
     flowLabel: 'Canny 流程', comparisonLabel: '原图与边缘图',
   },
   description: '在浏览器内对图像或选定视频帧进行边缘检测。',
-  tags: ['edge-detection'],
+  tags: ['basic'],
   sampleContract: classicImageContract,
   sampleBindings: { image: nodes.original },
   defaultSampleIds: ['canny-shapes'],

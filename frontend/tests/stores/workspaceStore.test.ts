@@ -15,7 +15,7 @@ test('workspace-store constructs algorithm tree, selection, and expanded groups 
 
   expect(workspace.libraryOpen.value).toBe(true)
   expect(workspace.inspectorOpen.value).toBe(true)
-  expect(workspace.tree.value.map(node => node.label)).toEqual(['角点与局部特征', '纹理与梯度', '汇聚与聚类'])
+  expect(workspace.tree.value.map(node => node.label)).toEqual(['角点与局部特征', '纹理与梯度', '汇聚与聚类', '特征匹配与拼接'])
   expect(workspace.selectedAlgorithm.value).toEqual({
     'feature-extraction:corners-local:harris': true,
   })

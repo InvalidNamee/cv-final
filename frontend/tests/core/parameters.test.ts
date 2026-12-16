@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { canny } from '../../src/algorithms/edge-detection/canny'
+import { canny } from '../../src/algorithms/basic/canny'
 import { testCannyRegistry } from '../fixtures/canny'
 import { createParameterStore, formatTemplate, restoreParameterStore } from '../../src/core/parameters/parameter-store'
 import { branching, fixtureRegistry, operations } from '../fixtures/runtime'

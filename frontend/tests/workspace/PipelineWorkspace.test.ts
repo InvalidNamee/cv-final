@@ -6,7 +6,7 @@ import Slider from 'primevue/slider'
 import Tree from 'primevue/tree'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Component } from 'vue'
-import { canny } from '../../src/algorithms/edge-detection/canny'
+import { canny } from '../../src/algorithms/basic/canny'
 import { pipelineRegistrations } from '../../src/app/pipelineRegistry'
 import type { OperationCall, OperationImplementation } from '../../src/core/execution/contracts'
 import type { Algorithm, DataNode, Edge } from '../../src/core/schema/pipeline'
@@ -32,7 +32,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function setup(registry: RuntimeRegistry<Component> = testCannyRegistry(), algorithmId = 'canny', categoryId = 'edge-detection') {
+function setup(registry: RuntimeRegistry<Component> = testCannyRegistry(), algorithmId = 'canny', categoryId = 'basic-image-processing') {
   const wrapper = mount(PipelineWorkspace, { props: { registry, algorithmId, categoryId, executorId: OPENCV_ENVIRONMENT.id },
     attachTo: document.body, global: { plugins: [PrimeVue], stubs: { teleport: true } } })
   const button = (label: string) => wrapper.get('button[aria-label="' + label + '"]')
@@ -64,6 +64,7 @@ test('全局控件的滑动条和精确输入编辑同一阈值，提交值绑�
   expect(wrapper.getComponent(InputNumber).props('modelValue')).toBe(80)
   await setLow(90)
   expect(slider.props('modelValue')).toBe(90)
+  await vi.waitFor(() => expect(wrapper.find('button[aria-label="灰度化"]').exists()).toBe(true))
   await button('灰度化').trigger('click')
   expect(wrapper.getComponent(InputNumber).props('modelValue')).toBe(90)
   expect(wrapper.get('.global-controls').findAllComponents(InputNumber)).toHaveLength(2)
@@ -97,6 +98,7 @@ test('节点详情在画布下方呈现端口和讲解，标题区展示简介�
   await select()
   await button('运行全部').trigger('click')
   await flushPromises()
+  await vi.waitFor(() => expect(wrapper.find('button[aria-label="梯度幅值与方向"]').exists()).toBe(true))
   await button('梯度幅值与方向').trigger('click')
   expect(wrapper.get('.step-detail').text()).toContain('输入 · gradient-x')
   expect(wrapper.get('.step-detail').text()).toContain('输出 · angle')
@@ -183,6 +185,7 @@ test('同一工作台切换到双高斯，少量选项直接展开，逐步运�
   await algorithm.get('.p-tree-node-content').trigger('click')
   expect(wrapper.get('h1').text()).toBe('两次平滑')
   await select()
+  await vi.waitFor(() => expect(wrapper.find('button[aria-label="后一次"]').exists()).toBe(true))
   await button('后一次').trigger('click')
   expect(invoke).not.toHaveBeenCalled()
   const firstGroup = wrapper.get('.global-controls .parameter-group[aria-label="前一次"]')
@@ -246,6 +249,9 @@ test('桌面左右栏独立图标折叠与无障碍状态，窄屏抽屉呈现�
   const narrow = setup()
   await narrow.wrapper.vm.$nextTick()
   expect(narrow.wrapper.find('.work-inspector').exists()).toBe(false)
+  await narrow.button('算法').trigger('click')
+  expect(narrow.wrapper.find('.algorithm-tree .tree-node-row').exists()).toBe(true)
+  expect(narrow.wrapper.find('.algorithm-tree [data-tree-chevron]').exists()).toBe(true)
   await narrow.button('全局控件').trigger('click')
   expect(narrow.wrapper.findComponent(Slider).exists()).toBe(true)
   expect(narrow.wrapper.get('.global-controls').findAllComponents(InputNumber).map((control: { props(key: string): unknown }) => control.props('modelValue'))).toEqual([50, 150])
@@ -314,12 +320,13 @@ test('左栏按当前 sidebar 展示二级小类并默认展开', () => {
   type Node = { key: string; label?: string; selectable?: boolean; children?: Node[] }
   const nodes = tree.props('value') as Node[]
   expect(nodes.map(node => [node.key, node.label, node.selectable])).toEqual([
-    ['edge-detection:classic', '经典图像处理', false],
+    ['basic-image-processing:representation-normalization', '表示与归一化', false],
+    ['basic-image-processing:smoothing-enhancement', '平滑与增强', false],
+    ['basic-image-processing:filtering-edges', '滤波与边缘', false],
+    ['basic-image-processing:scale-statistics', '尺度与统计', false],
   ])
-  expect(nodes[0].children?.map(node => node.label)).toEqual([
-    'Canny 边缘检测', '高斯平滑', '直方图均衡化', '预设核卷积', 'FAST 角点检测',
-  ])
-  expect(tree.props('expandedKeys')).toMatchObject({ 'edge-detection:classic': true })
+  expect(nodes[2].children?.map(node => node.label)).toContain('Canny 边缘检测')
+  expect(tree.props('expandedKeys')).toMatchObject({ 'basic-image-processing:filtering-edges': true })
   wrapper.unmount()
 })
 
@@ -332,12 +339,13 @@ test('未传 sidebar 时按分类、小类、算法三层展示', () => {
   type Node = { key: string; label?: string }
   const nodes = tree.props('value') as Node[]
   expect(nodes.map(node => [node.key, node.label])).toEqual([
-    ['edge-detection', '经典图像处理'],
     ['basic-image-processing', '基础图像处理'],
-    ['feature-extraction', '特征提取与表示'],
+    ['feature-extraction', '特征提取与匹配'],
+    ['image-classification', '图像分类'],
+    ['object-detection', '目标检测'],
+    ['image-segmentation', '图像分割'],
   ])
   expect(tree.props('expandedKeys')).toMatchObject({
-    'edge-detection': true, 'edge-detection:classic': true,
     'basic-image-processing': true, 'basic-image-processing:representation-normalization': true,
     'feature-extraction': true, 'feature-extraction:corners-local': true,
   })
@@ -363,8 +371,8 @@ test('特征页面显示三个小类和全部实验', () => {
   const tree = wrapper.getComponent(Tree)
   type Node = { key: string; label?: string; children?: Node[] }
   const nodes = tree.props('value') as Node[]
-  expect(nodes.map(node => node.label)).toEqual(['角点与局部特征', '纹理与梯度', '汇聚与聚类'])
-  expect(nodes[0].children?.map(node => node.label)).toEqual(['Harris 角点检测', 'FAST 角点检测', 'ORB 特征'])
+  expect(nodes.map(node => node.label)).toEqual(['角点与局部特征', '纹理与梯度', '汇聚与聚类', '特征匹配与拼接'])
+  expect(nodes[0].children?.map(node => node.label)).toEqual(['Harris 角点检测', 'FAST 角点检测', 'SIFT 特征', 'ORB 特征'])
   expect(nodes[1].children?.map(node => node.label)).toEqual(['Gabor 滤波器组'])
   expect(nodes[2].children?.map(node => node.label)).toEqual(['视觉词袋', 'K-Means 聚类', '特征融合'])
   expect(tree.props('expandedKeys')).toMatchObject(Object.fromEntries(nodes.map(node => [node.key, true])))

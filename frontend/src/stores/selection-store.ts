@@ -91,6 +91,9 @@ export function useSelectionStore(options: SelectionStoreOptions) {
     }
   })
 
+  // 同步展示产生主数据时的统计、矩阵和证据，保持详情可追溯。
+  const consumed = new Set(projection?.graph.flatMap(op => op.inputs.map(input => input.data.id)))
+  const auxiliary = (id: string) => !consumed.has(id) && !algorithm?.pipeline.outputNodeIds.includes(id)
   const detailNodes = computed<{ port: string; data: DataNode }[]>(() => {
     if (selectedStage.value) {
       const stage = selectedStage.value
@@ -106,7 +109,16 @@ export function useSelectionStore(options: SelectionStoreOptions) {
       }
       return entries
     }
-    if (selectedData.value) return [{ port: '数据', data: selectedData.value }]
+    if (selectedData.value) {
+      const data = selectedData.value
+      const entries = [{ port: '数据', data }]
+      if (!auxiliary(data.id)) {
+        for (const output of selectedOperation.value?.outputs ?? []) {
+          if (auxiliary(output.data.id)) entries.push({ port: '辅助 · ' + output.data.label, data: output.data })
+        }
+      }
+      return entries
+    }
     return [
       ...(selectedOperation.value?.inputs.map(entry => ({ ...entry, port: '输入 · ' + entry.port })) ?? []),
       ...(selectedOperation.value?.outputs.map(entry => ({ ...entry, port: '输出 · ' + entry.port })) ?? []),

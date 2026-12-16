@@ -9,6 +9,7 @@ export interface WorkspaceStoreOptions {
   categoryId?: MaybeRefOrGetter<string | undefined>
   algorithmId: MaybeRefOrGetter<string>
   source: Ref<RunInput | undefined>
+  statusBadges?: MaybeRefOrGetter<Readonly<Partial<Record<string, string>>> | undefined>
 }
 
 export function useWorkspaceStore(options: WorkspaceStoreOptions) {
@@ -56,13 +57,14 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
   function algorithmLeaves(category: Category, group: CategoryGroup, activeCategoryId?: string): TreeNode[] {
     return group.algorithmIds.flatMap(id => {
       const entry = registry.algorithm(id)
+      if (!entry) return []
       const allowed = category.id !== activeCategoryId || !source.value
         || registry.compatibleAlgorithms(source.value.sample, category.id).some(candidate => candidate.id === id)
-      return entry ? [{
+      return [{
         key: category.id + ':' + group.id + ':' + id,
         label: entry.name,
-        data: { categoryId: category.id, algorithmId: id, compatible: allowed },
-      }] : []
+        data: { categoryId: category.id, algorithmId: id, compatible: allowed, statusBadge: toValue(options.statusBadges)?.[id] },
+      }]
     })
   }
 

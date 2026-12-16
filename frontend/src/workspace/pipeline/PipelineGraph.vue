@@ -1,19 +1,47 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, useId, watch, watchEffect, type Component } from 'vue'
-import { Maximize2, Minimize2 } from 'lucide-vue-next'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  shallowRef,
+  useId,
+  watch,
+  watchEffect,
+  type Component,
+} from 'vue'
+import { Box, Maximize2, Minimize2, RotateCcw } from 'lucide-vue-next'
 import type { DataStore } from '../../core/data/store'
 import type { PipelineProjection, ProjectedStage } from '../../core/pipeline/projection'
 import type { RuntimeRegistry } from '../../core/registry/registry'
 import type { DataRef } from '../../core/schema/data'
 import type { OperationState } from '../../core/schema/execution'
 import type { DataNode } from '../../core/schema/pipeline'
+import { matrix } from '../../renderers/shared/artifactValues'
 import PipelineDataView from '../inspector/PipelineDataView.vue'
 import PipelineMiniPreview from './PipelineMiniPreview.vue'
-import StageThumbnail from './StageThumbnail.vue'
-import { buildMiniPreview } from './miniPreview'
-import { layoutPipeline, type CanvasNode } from './pipelineCanvas'
+import {
+  buildPlaceholderLayout,
+  computeElkLayout,
+  edgeHasArrowhead,
+  FLOW_LINE_COLOR,
+  operationBridge,
+  type GraphSceneLayout,
+  type SceneNode,
+} from './elkLayout'
+import { interpolateLayout, TRANSITION_DURATION_MS } from './layoutTransition'
+import { buildMiniPreview, type MiniPreviewModel } from './miniPreview'
 import { operationIcon, operationIconPaths, pipelineIcon, pipelineIconPaths } from './pipelineIcons'
-import { matrix } from '../../renderers/shared/artifactValues'
+import { hasBackendImage, bodyHalfHeight, RIGHT_FACE_SCREEN_SCALE, RIGHT_FACE_SHEAR, type RuntimeSizingHint } from './tensorSizing'
+import {
+  createThreePipelineScene,
+  projectedStageWidth,
+  type NodeTextureSource,
+  type ProjectedAnchor,
+  type ThreePipelineScene,
+} from './threeScene'
 
 const props = defineProps<{
   projection: PipelineProjection
@@ -32,38 +60,241 @@ const emit = defineEmits<{
   'expand-all': []
   'collapse-all': []
 }>()
+
 const scrollRef = ref<HTMLElement>()
+const canvasRef = ref<HTMLCanvasElement>()
 const markerId = 'pipeline-arrow-' + useId().replace(/[^a-zA-Z0-9-]/g, '')
-const layout = computed(() => layoutPipeline(props.projection, props.collapsedStages))
+
+const webglActive = ref(false)
+const orbitEnabled = ref(false)
+const anchors = shallowRef<ReadonlyMap<string, ProjectedAnchor>>(new Map())
+
+const seenData = ref(new Set<string>())
+const seenOperations = ref(new Set<string>())
+const measuredSizes = reactive<Record<string, { width: number; height: number }>>({})
+const loadedImages = reactive<Record<string, HTMLImageElement>>({})
+const mediaErrors = reactive<Record<string, boolean>>({})
+
+let sceneController: ThreePipelineScene | undefined
+let layoutToken = 0
+
+function isReducedMotion() {
+  if (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-reduced-motion')) return true
+  return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+}
+
+function readTensorShape(value: unknown): readonly number[] | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const raw = (value as { shape?: unknown }).shape
+  return Array.isArray(raw) && raw.every(v => typeof v === 'number') ? (raw as readonly number[]) : undefined
+}
+
+const inputBounds = computed(() => {
+  for (const input of props.projection.inputs) {
+    const measured = measuredSizes[input.id]
+    if (measured) return measured
+    const refItem = props.refs[input.id]
+    if (!refItem) continue
+    const data = props.store.read(refItem)
+    const w = typeof data.metadata?.width === 'number' ? data.metadata.width : undefined
+    const h = typeof data.metadata?.height === 'number' ? data.metadata.height : undefined
+    if (w && h) return { width: w, height: h }
+    const mat = matrix(data)
+    if (mat && mat.cols > 0 && mat.rows > 0) return { width: mat.cols, height: mat.rows }
+  }
+  return undefined
+})
+
+const runtimeSizing = computed<Record<string, RuntimeSizingHint>>(() => {
+  const hints: Record<string, RuntimeSizingHint> = {}
+  const allData = new Map<string, DataNode>()
+  for (const d of props.projection.inputs) allData.set(d.id, d)
+  for (const d of props.projection.outputs) allData.set(d.id, d)
+  for (const op of props.projection.graph) {
+    for (const input of op.inputs) allData.set(input.data.id, input.data)
+    for (const output of op.outputs) allData.set(output.data.id, output.data)
+  }
+
+  for (const [id, node] of allData.entries()) {
+    const measured = measuredSizes[id]
+    const refItem = props.refs[id]
+    const artifact = refItem ? props.store.read(refItem) : undefined
+    const runtimeShape = artifact ? readTensorShape(artifact.value) : undefined
+    const mw = measured?.width ?? (typeof artifact?.metadata?.width === 'number' ? artifact.metadata.width : undefined)
+    const mh = measured?.height ?? (typeof artifact?.metadata?.height === 'number' ? artifact.metadata.height : undefined)
+
+    let aspectWidth = mw
+    let aspectHeight = mh
+    if ((!aspectWidth || !aspectHeight) && artifact) {
+      const mat = matrix(artifact)
+      if (mat && mat.cols > 0 && mat.rows > 0) {
+        aspectWidth = mat.cols
+        aspectHeight = mat.rows
+      }
+    }
+    if ((!aspectWidth || !aspectHeight) && (pipelineIcon(node) === 'points' || hasBackendImage(node)) && inputBounds.value) {
+      aspectWidth = inputBounds.value.width
+      aspectHeight = inputBounds.value.height
+    }
+    if (runtimeShape || (aspectWidth && aspectHeight)) {
+      hints[id] = { shape: runtimeShape, aspectWidth, aspectHeight }
+    }
+  }
+  return hints
+})
+
+const EMPTY_LAYOUT: GraphSceneLayout = {
+  signature: '',
+  width: 240,
+  height: 180,
+  nodes: [],
+  stageBoxes: [],
+  edges: [],
+  isPlaceholder: true,
+}
+// 首个 ELK 布局就绪前保持空画布，之后重算期间保持上一帧，避免临时布局造成闪烁。
+const activeLayout = shallowRef<GraphSceneLayout>(EMPTY_LAYOUT)
+const displayLayout = shallowRef<GraphSceneLayout>(EMPTY_LAYOUT)
+const stageWidth = computed(() =>
+  webglActive.value ? projectedStageWidth(displayLayout.value.width) : displayLayout.value.width)
+const layoutReady = computed(() => displayLayout.value !== EMPTY_LAYOUT)
+const layoutFailed = ref(false)
+let layoutInputs: { projection: unknown; collapsed: unknown; sizingKey: string } | undefined
+let lastProjection: PipelineProjection | undefined
+let transitionRafId = 0
+
+function sizingKeyOf(hints: Readonly<Record<string, RuntimeSizingHint>>): string {
+  const keys = Object.keys(hints).sort()
+  if (!keys.length) return ''
+  return keys.map(k => {
+    const h = hints[k]
+    return `${k}:${h.aspectWidth ?? ''}x${h.aspectHeight ?? ''}:${h.shape?.join('x') ?? ''}`
+  }).join('|')
+}
+
+function cancelTransition() {
+  if (transitionRafId) {
+    cancelAnimationFrame(transitionRafId)
+    transitionRafId = 0
+  }
+}
+
+function currentSceneState() {
+  return {
+    selected: props.selected,
+    cursor: props.cursor,
+    runningIds: runningIds.value,
+    reducedMotion: isReducedMotion(),
+    textures: nodeTextures.value,
+  }
+}
+
+function applyDisplayLayout(nextLayout: GraphSceneLayout) {
+  // 先更新 3D 场景拿到新投影锚点，再同步更新 displayLayout，使同一帧只触发一次 DOM 刷新。
+  if (sceneController?.webglAvailable && nextLayout !== EMPTY_LAYOUT) {
+    sceneController.updateLayout(nextLayout, currentSceneState())
+  }
+  displayLayout.value = nextLayout
+}
+
+function commitLayout(resolved: GraphSceneLayout) {
+  cancelTransition()
+  const switchedProjection = lastProjection !== props.projection
+  const firstRender = activeLayout.value === EMPTY_LAYOUT
+  lastProjection = props.projection
+  activeLayout.value = resolved
+  if (firstRender || switchedProjection || isReducedMotion()) {
+    applyDisplayLayout(resolved)
+    return
+  }
+  const from = displayLayout.value
+  const startTime = performance.now()
+  applyDisplayLayout(interpolateLayout(from, resolved, 0))
+  const step = (now: number) => {
+    const progress = Math.min(1, (now - startTime) / TRANSITION_DURATION_MS)
+    if (progress >= 1) {
+      transitionRafId = 0
+      applyDisplayLayout(resolved)
+      return
+    }
+    applyDisplayLayout(interpolateLayout(from, resolved, progress))
+    transitionRafId = requestAnimationFrame(step)
+  }
+  transitionRafId = requestAnimationFrame(step)
+}
+
+watch(
+  [() => props.projection, () => props.collapsedStages, runtimeSizing],
+  () => {
+    const sKey = sizingKeyOf(runtimeSizing.value)
+    const sameInputs = layoutInputs?.projection === props.projection && layoutInputs?.collapsed === props.collapsedStages
+    if (sameInputs && sKey === layoutInputs?.sizingKey) return
+    const token = ++layoutToken
+    layoutInputs = { projection: props.projection, collapsed: props.collapsedStages, sizingKey: sKey }
+    computeElkLayout(props.projection, props.collapsedStages, runtimeSizing.value)
+      .then(resolved => {
+        if (token !== layoutToken) return
+        layoutFailed.value = false
+        // 仅产物尺寸提示变化且布局未变时不更新，避免无谓重绘
+        if (sameInputs && resolved.signature === activeLayout.value.signature) return
+        commitLayout(resolved)
+      })
+      .catch(() => {
+        if (token !== layoutToken) return
+        layoutFailed.value = true
+        commitLayout(buildPlaceholderLayout(props.projection, props.collapsedStages, runtimeSizing.value))
+      })
+  },
+  { immediate: true },
+)
+
 const collapsibleStages = computed(() => props.projection.stages.filter(stage => stage.collapsible))
 const hasCollapsibleStages = computed(() => collapsibleStages.value.length > 0)
 const collapsedCount = computed(() => collapsibleStages.value.filter(s => props.collapsedStages?.has(s.id)).length)
 const allExpanded = computed(() => collapsedCount.value === 0)
 const allCollapsed = computed(() => collapsibleStages.value.length > 0 && collapsedCount.value === collapsibleStages.value.length)
-const seenData = ref(new Set<string>())
-const seenOperations = ref(new Set<string>())
-const measuredSizes = reactive<Record<string, { width: number; height: number }>>({})
 
-watch(() => layout.value.signature, () => {
+watch(() => props.projection, () => {
   seenData.value = new Set()
   seenOperations.value = new Set()
   for (const key of Object.keys(measuredSizes)) delete measuredSizes[key]
+  for (const key of Object.keys(loadedImages)) delete loadedImages[key]
+  for (const key of Object.keys(mediaErrors)) delete mediaErrors[key]
 })
 
 watch(() => props.refs, (next, prev) => {
   for (const key of Object.keys(measuredSizes)) {
     if (next[key] !== prev?.[key]) delete measuredSizes[key]
   }
+  for (const key of Object.keys(loadedImages)) {
+    if (next[key] !== prev?.[key]) delete loadedImages[key]
+  }
+  for (const key of Object.keys(mediaErrors)) {
+    if (next[key] !== prev?.[key]) delete mediaErrors[key]
+  }
 })
 
+// 选中节点滚入可视区；节点尚未出现（展开模块后等待新布局）时，布局就绪后再滚动
+let pendingScrollId: string | undefined
+
+function scrollSelectedIntoView() {
+  const id = pendingScrollId
+  if (!id) return
+  const el = scrollRef.value?.querySelector(`[data-node="${id}"]`) as HTMLElement | null
+  if (!el) return
+  pendingScrollId = undefined
+  if (typeof el.scrollIntoView !== 'function') return
+  el.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: isReducedMotion() ? 'auto' : 'smooth' })
+}
+
 watch(() => props.selected, async id => {
+  pendingScrollId = id
   if (!id) return
   await nextTick()
-  const el = scrollRef.value?.querySelector(`[data-node="${id}"]`) as HTMLElement | null
-  if (!el || typeof el.scrollIntoView !== 'function') return
-  const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  el.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: reduced ? 'auto' : 'smooth' })
+  scrollSelectedIntoView()
 })
+
+watch(displayLayout, () => scrollSelectedIntoView(), { flush: 'post' })
 
 watchEffect(() => {
   const data = new Set(seenData.value)
@@ -74,90 +305,225 @@ watchEffect(() => {
   if (operations.size !== seenOperations.value.size) seenOperations.value = operations
 })
 
-function onDimensions(id: string, size: { width: number; height: number }) {
-  measuredSizes[id] = size
-}
-
 function thumbnail(node: DataNode) {
   const renderer = node.renderers.find(renderer => renderer.source === 'actual'
     && props.registry.renderers.get(renderer.rendererId)?.definition.component === 'ImageRenderer')
   return renderer ? { ...node, defaultRenderer: renderer.rendererId, renderers: [renderer] } : undefined
 }
 
-function isSpatialData(node?: DataNode) {
-  const type = node?.schema.type
-  return type === 'image' || type === 'gradient' || type === 'kernel' || type === 'labels'
-    || type === 'matrix' || type === 'descriptor' || type === 'keypoints'
-}
-
-const inputBounds = computed(() => {
-  for (const input of props.projection.inputs) {
-    const measured = measuredSizes[input.id]
-    if (measured) return measured
-    const ref = props.refs[input.id]
-    if (!ref) continue
-    const data = props.store.read(ref)
-    const w = typeof data.metadata?.width === 'number' ? data.metadata.width : undefined
-    const h = typeof data.metadata?.height === 'number' ? data.metadata.height : undefined
-    if (w && h) return { width: w, height: h }
-    const mat = matrix(data)
-    if (mat && mat.cols > 0 && mat.rows > 0) return { width: mat.cols, height: mat.rows }
+const dataNodeMap = computed(() => {
+  const map = new Map<string, DataNode>()
+  for (const d of props.projection.inputs) map.set(d.id, d)
+  for (const d of props.projection.outputs) map.set(d.id, d)
+  for (const op of props.projection.graph) {
+    for (const input of op.inputs) map.set(input.data.id, input.data)
+    for (const output of op.outputs) map.set(output.data.id, output.data)
   }
-  return undefined
+  return map
 })
 
-function aspectDimensions(nodeId: string, spatial: boolean, icon?: string) {
-  if (icon === 'hist' || icon === 'curve') return { width: 92, height: 74 }
-  if (icon === 'points' && inputBounds.value) {
-    const r = Math.max(0.65, Math.min(1.65, inputBounds.value.width / inputBounds.value.height))
-    return r >= 1 ? { width: 96, height: Math.round(96 / r) } : { width: Math.round(92 * r), height: 92 }
+function stagePreviewItems(stage: ProjectedStage): Array<{ id: string; node: DataNode }> {
+  const result: Array<{ id: string; node: DataNode }> = []
+  for (const id of stage.previewNodeIds) {
+    const node = dataNodeMap.value.get(id)
+    const thumb = node ? thumbnail(node) : undefined
+    if (thumb && props.refs[id]) result.push({ id, node: thumb })
+    if (result.length >= 4) break
   }
-  const measured = measuredSizes[nodeId]
-  let ratio: number | undefined
-  if (measured && measured.width > 0 && measured.height > 0) {
-    ratio = measured.width / measured.height
-  } else {
-    const ref = props.refs[nodeId]
-    if (ref) {
-      const artifact = props.store.read(ref)
-      const mw = typeof artifact.metadata?.width === 'number' ? artifact.metadata.width : undefined
-      const mh = typeof artifact.metadata?.height === 'number' ? artifact.metadata.height : undefined
-      if (mw && mh) ratio = mw / mh
-      else {
-        const mat = matrix(artifact)
-        if (mat && mat.cols > 1 && mat.rows > 1) ratio = mat.cols / mat.rows
-      }
-    }
-  }
-  if (!ratio) return spatial ? { width: 96, height: 72 } : { width: 90, height: 74 }
-  if (ratio >= 1) {
-    const baseWidth = ratio >= 1.5 ? 112 : 96
-    const height = Math.max(56, Math.min(100, Math.round(baseWidth / ratio)))
-    return { width: baseWidth, height }
-  }
-  const height = 100
-  return { width: Math.max(56, Math.min(96, Math.round(height * ratio))), height }
+  return result
 }
 
-const canvasNodes = computed(() => layout.value.nodes.map(node => {
-  const thumb = node.data ? thumbnail(node.data) : undefined
-  const icon = node.data ? pipelineIcon(node.data) : undefined
-  const spatial = node.kind === 'data' && isSpatialData(node.data)
-  const ref = props.refs[node.id]
-  const artifact = ref ? props.store.read(ref) : undefined
+function miniToCanvas(model: MiniPreviewModel): HTMLCanvasElement | undefined {
+  if (typeof document === 'undefined') return undefined
+  const canvas = document.createElement('canvas')
+  canvas.width = 100
+  canvas.height = model.kind === 'heatmap' ? 100 : 84
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return undefined
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  if (model.kind === 'hist') {
+    ctx.fillStyle = '#255c99'
+    const bw = Math.max(1.6, (88 / Math.max(1, model.bars.length)) * 0.78)
+    model.bars.forEach((h, i) => {
+      const bh = Math.max(2, h * 62)
+      ctx.fillRect(6 + (i / model.bars.length) * 88, 74 - bh, bw, bh)
+    })
+  } else if (model.kind === 'curve' && model.points.length > 1) {
+    ctx.strokeStyle = '#255c99'
+    ctx.lineWidth = 2.2
+    ctx.beginPath()
+    model.points.forEach((pt, idx) => {
+      const px = 6 + pt.x * 88
+      const py = 74 - pt.y * 62
+      if (idx === 0) ctx.moveTo(px, py)
+      else ctx.lineTo(px, py)
+    })
+    ctx.stroke()
+  } else if (model.kind === 'heatmap') {
+    const cw = Math.max(1, 92 / model.cols - 0.5)
+    const ch = Math.max(1, 92 / model.rows - 0.5)
+    for (const cell of model.cells) {
+      const alpha = (0.14 + Math.min(1, Math.abs(cell.norm)) * 0.78).toFixed(2)
+      ctx.fillStyle = cell.norm < 0 ? `rgba(107, 56, 150, ${alpha})` : `rgba(37, 92, 153, ${alpha})`
+      ctx.fillRect(4 + (cell.c / model.cols) * 92, 4 + (cell.r / model.rows) * 92, cw, ch)
+    }
+  } else if (model.kind === 'scatter') {
+    ctx.fillStyle = '#b44d27'
+    for (const pt of model.points) {
+      ctx.beginPath()
+      ctx.arc(6 + pt.x * 88, 6 + pt.y * 72, 2, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  } else if (model.kind === 'labels' && model.mode === 'grid') {
+    const palette = ['#255c99', '#198754', '#c27803', '#7b4ca0', '#0f766e', '#b45309']
+    const cw = Math.max(1, 92 / model.cols - 0.4)
+    const ch = Math.max(1, 76 / model.rows - 0.4)
+    for (const cell of model.cells) {
+      ctx.fillStyle = cell.group < 0 ? '#eef2f6' : palette[cell.group % palette.length]
+      ctx.fillRect(4 + (cell.c / model.cols) * 92, 4 + (cell.r / model.rows) * 76, cw, ch)
+    }
+  } else if (model.kind === 'labels') {
+    const palette = ['#255c99', '#198754', '#c27803', '#7b4ca0', '#0f766e', '#b45309']
+    const bw = Math.max(2, (88 / Math.max(1, model.bars.length)) * 0.78)
+    model.bars.forEach((h, i) => {
+      const bh = Math.max(2, h * 62)
+      ctx.fillStyle = palette[i % palette.length]
+      ctx.fillRect(6 + (i / model.bars.length) * 88, 74 - bh, bw, bh)
+    })
+  }
+  return canvas
+}
+
+function buildMosaicCanvas(images: HTMLImageElement[], faceAspect: number): HTMLCanvasElement | undefined {
+  if (!images.length || typeof document === 'undefined') return undefined
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = Math.round(128 / Math.max(0.5, Math.min(2, faceAspect)))
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return undefined
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  const drawContained = (image: HTMLImageElement, x: number, y: number, width: number, height: number) => {
+    const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight)
+    const drawWidth = image.naturalWidth * scale
+    const drawHeight = image.naturalHeight * scale
+    ctx.drawImage(image, x + (width - drawWidth) / 2, y + (height - drawHeight) / 2, drawWidth, drawHeight)
+  }
+  if (images.length === 1) {
+    drawContained(images[0], 0, 0, canvas.width, canvas.height)
+    return canvas
+  }
+  images.slice(0, 4).forEach((img, idx) => {
+    const col = idx % 2
+    const row = Math.floor(idx / 2)
+    const cellWidth = canvas.width / 2
+    const cellHeight = canvas.height / 2
+    drawContained(img, col * cellWidth + 1, row * cellHeight + 1, cellWidth - 2, cellHeight - 2)
+  })
+  return canvas
+}
+
+const nodeTextures = computed<Map<string, NodeTextureSource>>(() => {
+  const map = new Map<string, NodeTextureSource>()
+  if (!webglActive.value) return map
+  for (const node of activeLayout.value.nodes) {
+    if (node.kind === 'data') {
+      const img = loadedImages[node.id]
+      if (img && img.complete && img.naturalWidth > 0) {
+        map.set(node.id, img)
+        continue
+      }
+      if (props.refs[node.id] && !thumbnail(node.data!)) {
+        const artifact = props.store.read(props.refs[node.id])
+        const mini = node.metrics.icon ? buildMiniPreview(node.metrics.icon, artifact, inputBounds.value) : undefined
+        const canvas = mini ? miniToCanvas(mini) : undefined
+        if (canvas) map.set(node.id, canvas)
+      }
+    } else if (node.kind === 'stage' && node.stageData) {
+      const imgs = stagePreviewItems(node.stageData)
+        .map(item => loadedImages[item.id])
+        .filter((img): img is HTMLImageElement => Boolean(img && img.complete && img.naturalWidth > 0))
+      const mosaic = node.compressed ? buildMosaicCanvas(imgs, node.compressed.boxDepth * RIGHT_FACE_SCREEN_SCALE / node.compressed.boxHeight) : undefined
+      if (mosaic) map.set(node.id, mosaic)
+    }
+  }
+  return map
+})
+
+const runningIds = computed(() => {
+  const set = new Set<string>()
+  for (const [id, st] of Object.entries(props.states ?? {})) {
+    if (st.status === 'running') set.add(id)
+  }
+  return set
+})
+
+const canvasNodes = computed(() => displayLayout.value.nodes.map(node => {
+  const thumb = node.data && node.kind === 'data' ? thumbnail(node.data) : undefined
+  const icon = node.metrics.icon
+  const refItem = props.refs[node.id]
+  const artifact = node.kind === 'data' && refItem ? props.store.read(refItem) : undefined
   const mini = node.kind === 'data' && !thumb && icon ? buildMiniPreview(icon, artifact, inputBounds.value) : undefined
-  const size = aspectDimensions(node.id, spatial, icon)
+  const anchor = anchors.value.get(node.key)
+  const fallbackBox = {
+    x: node.x,
+    y: node.y,
+    width: node.width,
+    height: node.height,
+  }
+  const box = webglActive.value && anchor ? anchor : fallbackBox
+  const stagePreviews = node.kind === 'stage' && node.stageData ? stagePreviewItems(node.stageData) : []
+
   return {
     ...node,
+    box,
     thumbnail: thumb,
     icon,
     mini,
     opIcon: node.kind === 'operation' ? operationIcon(node.id, node.stage, node.label) : undefined,
-    spatial,
-    slabSize: size,
-    hasLiveMedia: !!(thumb && ref) || !!mini,
+    spatial: node.metrics.spatial,
+    hasLiveMedia: Boolean((thumb && refItem && !mediaErrors[node.id]) || mini),
+    stagePreviews,
   }
 }))
+
+const positionedStageBoxes = computed(() => displayLayout.value.stageBoxes.map(box => {
+  const anchor = anchors.value.get('box:' + box.id)
+  return {
+    ...box,
+    screen: webglActive.value && anchor ? anchor : box,
+  }
+}))
+
+const operationBridges = computed(() => displayLayout.value.nodes
+  .filter(node => node.kind === 'operation' && !node.exiting)
+  .map(node => ({ key: node.key, points: operationBridge(node) })))
+
+function onDimensions(id: string, size: { width: number; height: number }) {
+  measuredSizes[id] = size
+}
+
+const faceAngle = Math.atan(-RIGHT_FACE_SHEAR / RIGHT_FACE_SCREEN_SCALE) + 'rad'
+
+function fallbackFaceWidth(node: SceneNode) {
+  return node.metrics.boxDepth * RIGHT_FACE_SCREEN_SCALE
+}
+
+function onMediaLoad(id: string, event: Event) {
+  const target = event.target
+  if (target instanceof HTMLImageElement && target.naturalWidth > 0) {
+    mediaErrors[id] = false
+    loadedImages[id] = target
+  }
+}
+
+function onMediaError(id: string, event: Event) {
+  if (event.target instanceof HTMLImageElement) {
+    delete loadedImages[id]
+    mediaErrors[id] = true
+  }
+}
 
 function stageStatus(stage: ProjectedStage) {
   const ops = stage.operationNodeIds
@@ -171,7 +537,7 @@ function stageStatus(stage: ProjectedStage) {
     else if (st === 'running') running = true
     else if (st === 'failed' || st === 'cancelled') failed = true
   }
-  const hasCursor = !!props.cursor && ops.includes(props.cursor)
+  const hasCursor = Boolean(props.cursor && ops.includes(props.cursor))
   if (failed) return { label: `失败 ${done}/${total}`, tone: 'error', hasCursor }
   if (running) return { label: `运行中 ${done}/${total}`, tone: 'running', hasCursor }
   if (total > 0 && done === total) return { label: `已完成 ${done}/${total}`, tone: 'ready', hasCursor }
@@ -179,7 +545,7 @@ function stageStatus(stage: ProjectedStage) {
   return { label: '待运行', tone: 'idle', hasCursor }
 }
 
-function state(node: CanvasNode) {
+function state(node: SceneNode) {
   if (node.kind === 'stage' && node.stageData) {
     return stageStatus(node.stageData).label
   }
@@ -189,9 +555,9 @@ function state(node: CanvasNode) {
   if (operation?.status === 'cancelled') return '已取消'
   if (operation?.status === 'running') return '运行中'
   if (node.kind === 'data') {
-    const ref = props.refs[node.id]
-    if (ref) {
-      const artifact = props.store.read(ref)
+    const refItem = props.refs[node.id]
+    if (refItem) {
+      const artifact = props.store.read(refItem)
       const value = artifact.value
       if (value && typeof value === 'object' && 'rows' in value && value.rows === 0) return '有效空结果'
       if (node.data?.schema.type === 'keypoints') {
@@ -215,37 +581,111 @@ function stateKind(label: string) {
   if (label === '已失效') return 'stale'
   return 'idle'
 }
+
+function toggleOrbit() {
+  orbitEnabled.value = !orbitEnabled.value
+  sceneController?.setInteractive(orbitEnabled.value)
+}
+
+function resetView() {
+  sceneController?.resetCamera()
+}
+
+onMounted(() => {
+  if (!canvasRef.value) return
+  sceneController = createThreePipelineScene(canvasRef.value, {
+    onSelect: id => emit('select', id),
+    onToggleStage: stageId => emit('toggle-stage', stageId),
+    onProjectionUpdate: next => {
+      anchors.value = next
+    },
+  })
+  webglActive.value = sceneController.webglAvailable
+  if (webglActive.value && displayLayout.value !== EMPTY_LAYOUT) {
+    sceneController.updateLayout(displayLayout.value, currentSceneState())
+  }
+})
+
+watch(
+  [() => props.selected, () => props.cursor, runningIds, nodeTextures],
+  () => {
+    sceneController?.updateState(currentSceneState())
+  },
+  { flush: 'post' },
+)
+
+onBeforeUnmount(() => {
+  layoutToken++
+  cancelTransition()
+  sceneController?.dispose()
+  sceneController = undefined
+})
 </script>
 
 <template>
   <section class="panel pipeline" aria-label="处理流程">
-    <div v-if="hasCollapsibleStages" class="stage-controls" aria-label="模块折叠控制">
-      <button
-        type="button"
-        class="stage-batch-btn"
-        data-stage-action="expand-all"
-        :disabled="allExpanded"
-        @click="emit('expand-all')">全部展开</button>
-      <button
-        type="button"
-        class="stage-batch-btn"
-        data-stage-action="collapse-all"
-        :disabled="allCollapsed"
-        @click="emit('collapse-all')">全部收起</button>
+    <div class="graph-controls" aria-label="视图与模块控制">
+      <div v-if="hasCollapsibleStages" class="control-group" aria-label="模块折叠控制">
+        <button
+          type="button"
+          class="graph-btn"
+          data-stage-action="expand-all"
+          :disabled="allExpanded"
+          @click="emit('expand-all')">全部展开</button>
+        <button
+          type="button"
+          class="graph-btn"
+          data-stage-action="collapse-all"
+          :disabled="allCollapsed"
+          @click="emit('collapse-all')">全部收起</button>
+      </div>
+      <div class="control-group control-group--view" aria-label="三维视角控制">
+        <button
+          type="button"
+          class="graph-btn"
+          :class="{ 'is-active': orbitEnabled }"
+          data-graph-action="toggle-orbit"
+          :aria-pressed="orbitEnabled"
+          @click="toggleOrbit">
+          <Box :size="12" aria-hidden="true" />
+          <span>3D 视角调整</span>
+        </button>
+        <button
+          v-if="orbitEnabled"
+          type="button"
+          class="graph-btn"
+          data-graph-action="reset-view"
+          @click="resetView">
+          <RotateCcw :size="12" aria-hidden="true" />
+          <span>复位视角</span>
+        </button>
+      </div>
     </div>
 
-    <div ref="scrollRef" class="diagram-scroll" role="group" aria-label="算法流程图">
-      <div class="diagram-stage" :style="{ width: layout.width + 'px', height: layout.height + 'px' }">
+    <div ref="scrollRef" class="diagram-scroll" :class="{ 'is-orbiting': orbitEnabled && webglActive }" role="group" aria-label="算法流程图">
+      <div class="diagram-stage" :class="{ 'is-ready': layoutReady }" :style="{ width: stageWidth + 'px', height: displayLayout.height + 'px' }">
+        <p v-if="layoutFailed" class="diagram-error" role="alert">流程图布局失败，已显示简化布局</p>
+        <canvas
+          ref="canvasRef"
+          class="pipeline-webgl"
+          data-webgl-canvas
+          :class="{ 'is-hidden': !webglActive, 'is-interactive': orbitEnabled }" />
+
         <div
-          v-for="box in layout.stageBoxes"
-          :key="'box:' + box.id"
+          v-for="box in positionedStageBoxes"
+          :key="(box.exiting ? 'exiting-box:' : 'box:') + box.id"
           class="stage-box"
-          :data-stage-box="box.id"
+          :class="{ 'is-webgl': webglActive }"
+          :aria-hidden="box.exiting ? 'true' : undefined"
+          :data-stage-box="box.exiting ? undefined : box.id"
+          :data-exiting-stage-box="box.exiting ? box.id : undefined"
           :style="{
-            left: box.x + 'px',
-            top: box.y + 'px',
-            width: box.width + 'px',
-            height: box.height + 'px',
+            left: box.screen.x + 'px',
+            top: box.screen.y + 'px',
+            width: box.screen.width + 'px',
+            height: box.screen.height + 'px',
+            opacity: box.opacity !== undefined && box.opacity < 1 ? box.opacity : undefined,
+            pointerEvents: box.exiting ? 'none' : undefined,
             '--stage-accent': box.color,
           }">
           <div class="stage-box-header">
@@ -257,7 +697,8 @@ function stateKind(label: string) {
             <button
               type="button"
               class="stage-icon-btn"
-              :data-stage-collapse="box.id"
+              :tabindex="box.exiting ? -1 : undefined"
+              :data-stage-collapse="box.exiting ? undefined : box.id"
               :aria-label="'收起模块：' + box.name"
               title="收起模块"
               @click.stop="emit('toggle-stage', box.id)">
@@ -266,69 +707,102 @@ function stateKind(label: string) {
           </div>
         </div>
 
-        <svg class="diagram-edges" :width="layout.width" :height="layout.height" aria-label="实际数据连线">
+        <svg v-if="!webglActive" class="diagram-edges" :width="displayLayout.width" :height="displayLayout.height" aria-label="实际数据连线">
           <defs>
             <marker :id="markerId" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke" />
             </marker>
           </defs>
-          <g v-for="edge in layout.edges" :key="edge.id" :data-from="edge.from" :data-to="edge.to" :data-port="edge.port">
+          <g v-for="edge in displayLayout.edges" :key="edge.id" :data-from="edge.from" :data-to="edge.to" :data-port="edge.port">
             <path :d="edge.path" fill="none" :stroke="edge.color" stroke-width="1.65" stroke-opacity="0.82"
-              stroke-linejoin="round" stroke-linecap="round" :marker-end="'url(#' + markerId + ')'" />
+              stroke-linejoin="round" stroke-linecap="round" :marker-end="edgeHasArrowhead(edge) ? 'url(#' + markerId + ')' : undefined" />
             <title>{{ edge.from }} → {{ edge.to }} · {{ edge.port }}</title>
           </g>
+          <line v-for="bridge in operationBridges" :key="bridge.key" :data-operation-bridge="bridge.key"
+            :x1="bridge.points[0].x" :y1="bridge.points[0].y"
+            :x2="bridge.points[1].x" :y2="bridge.points[1].y"
+            :stroke="FLOW_LINE_COLOR" stroke-width="1.65" stroke-opacity="0.82" />
         </svg>
 
-        <template v-for="node in canvasNodes" :key="node.key">
+        <template v-for="node in canvasNodes" :key="(node.exiting ? 'exiting:' : '') + node.key">
           <div
             v-if="node.kind === 'stage' && node.stageData"
             role="button"
-            tabindex="0"
+            :tabindex="node.exiting ? -1 : 0"
             class="diagram-node stage stage-card"
             :class="[
               'state-' + stageStatus(node.stageData).tone,
-              { selected: selected === 'stage:' + node.id, 'has-cursor': stageStatus(node.stageData).hasCursor },
+              { selected: !node.exiting && selected === 'stage:' + node.id, 'has-cursor': stageStatus(node.stageData).hasCursor, 'is-webgl': webglActive, 'is-orbit-pass': webglActive && orbitEnabled },
             ]"
             :style="{
-              left: node.x + 'px',
-              top: node.y + 'px',
-              width: node.width + 'px',
-              height: node.height + 'px',
-              zIndex: node.zIndex,
+              left: node.box.x + 'px',
+              top: node.box.y + 'px',
+              width: node.box.width + 'px',
+              height: node.box.height + 'px',
+              opacity: node.opacity !== undefined && node.opacity < 1 ? node.opacity : undefined,
+              pointerEvents: node.exiting ? 'none' : undefined,
               '--stage-accent': node.color ?? '#2563eb',
             }"
-            :aria-label="'模块：' + node.label"
-            :aria-pressed="selected === 'stage:' + node.id"
-            :data-node="'stage:' + node.id"
-            data-node-kind="stage"
-            :data-stage-id="node.id"
-            @click="emit('select', 'stage:' + node.id)"
-            @dblclick.stop="emit('toggle-stage', node.id)"
-            @keydown.enter.self="emit('select', 'stage:' + node.id)"
-            @keydown.space.self.prevent="emit('select', 'stage:' + node.id)">
+            :aria-hidden="node.exiting ? 'true' : undefined"
+            :aria-label="node.exiting ? undefined : '模块：' + node.label"
+            :aria-pressed="node.exiting ? undefined : selected === 'stage:' + node.id"
+            :data-node="node.exiting ? undefined : 'stage:' + node.id"
+            :data-node-kind="node.exiting ? undefined : 'stage'"
+            :data-stage-id="node.exiting ? undefined : node.id"
+            :data-exiting-node="node.exiting ? node.key : undefined"
+            @click="!node.exiting && emit('select', 'stage:' + node.id)"
+            @dblclick.stop="!node.exiting && emit('toggle-stage', node.id)"
+            @keydown.enter.self="!node.exiting && emit('select', 'stage:' + node.id)"
+            @keydown.space.self.prevent="!node.exiting && emit('select', 'stage:' + node.id)">
             <span class="stage-stack-top">
               <span class="stage-badge">模块 · {{ node.stepCount }} 步</span>
               <button
                 type="button"
                 class="stage-icon-btn"
-                :data-stage-expand="node.id"
+                :tabindex="node.exiting ? -1 : undefined"
+                :data-stage-expand="node.exiting ? undefined : node.id"
                 :aria-label="'展开模块：' + node.label"
                 title="展开模块"
+                @pointerdown.stop
                 @click.stop="emit('toggle-stage', node.id)">
                 <Maximize2 :size="13" aria-hidden="true" />
               </button>
             </span>
-            <StageThumbnail
-              :stage="node.stageData"
-              :projection="projection"
-              :registry="registry"
-              :store="store"
-              :refs="refs" />
+
+            <!-- Compact slice stack (visible in fallback, hidden behind WebGL 3D slices when active) -->
+            <span class="stage-slices-body" :class="{ 'is-webgl-backing': webglActive }" aria-hidden="true">
+              <span v-if="!webglActive && node.stagePreviews.length" class="stage-preview-grid" :class="{ 'is-single': node.stagePreviews.length === 1 }">
+                <span v-for="previewItem in node.stagePreviews" :key="previewItem.id" class="stage-preview-cell"
+                  @load.capture="onMediaLoad(previewItem.id, $event)" @error.capture="onMediaError(previewItem.id, $event)">
+                  <PipelineDataView compact :node="previewItem.node" :registry="registry" :store="store" :refs="refs" />
+                </span>
+              </span>
+              <span v-else-if="webglActive && node.stagePreviews.length" class="stage-hidden-loaders">
+                <span v-for="previewItem in node.stagePreviews" :key="previewItem.id"
+                  @load.capture="onMediaLoad(previewItem.id, $event)" @error.capture="onMediaError(previewItem.id, $event)">
+                  <PipelineDataView compact :node="previewItem.node" :registry="registry" :store="store" :refs="refs" />
+                </span>
+              </span>
+              <span v-else-if="!webglActive && node.compressed" class="compressed-strip">
+                <span v-for="(slice, idx) in node.compressed.slices" :key="slice.id + ':' + idx"
+                  class="compressed-slice"
+                  :style="{
+                    width: Math.max(7, Math.round(slice.thickness * 0.85)) + 'px',
+                    height: Math.max(22, Math.round(slice.height * 0.56)) + 'px',
+                    background: slice.fill,
+                    borderColor: slice.border,
+                  }">
+                  <span v-if="slice.stripe" class="compressed-slice-stripe" :style="{ background: slice.stripe }"></span>
+                </span>
+              </span>
+            </span>
+
             <span class="node-caption stage-caption">
               <span class="node-label">{{ node.label }}</span>
               <span class="node-status" role="status">
                 <span class="status-dot" aria-hidden="true"></span>
                 <span>{{ stageStatus(node.stageData).label }}</span>
+                <span v-if="node.compressed?.dimLabel" class="shape-tag">{{ node.compressed.dimLabel }}</span>
               </span>
             </span>
           </div>
@@ -337,31 +811,59 @@ function stateKind(label: string) {
             v-else
             type="button"
             class="diagram-node"
-            :class="[node.kind, 'state-' + stateKind(state(node)), { selected: selected === node.id, spatial: node.spatial }]"
+            :class="[
+              node.kind,
+              'state-' + stateKind(state(node)),
+              { selected: !node.exiting && selected === node.id, spatial: node.spatial, 'is-webgl': webglActive, 'is-orbit-pass': webglActive && orbitEnabled },
+            ]"
             :style="{
-              left: node.x + 'px',
-              top: node.y + 'px',
-              width: node.width + 'px',
-              height: node.height + 'px',
-              zIndex: node.zIndex,
-              '--node-color': node.color ?? '#255c99',
+              left: node.box.x + 'px',
+              top: node.box.y + 'px',
+              width: node.box.width + 'px',
+              height: node.box.height + 'px',
+              opacity: node.opacity !== undefined && node.opacity < 1 ? node.opacity : undefined,
+              pointerEvents: node.exiting ? 'none' : undefined,
+              '--node-color': node.color ?? node.metrics.style.border,
+              '--body-center-y': (node.bodyCenterY * node.box.height / Math.max(1, node.height)) + 'px',
+              '--caption-top': ((node.bodyCenterY + bodyHalfHeight(node.metrics)) * node.box.height / Math.max(1, node.height)) + 'px',
             }"
-            :aria-label="node.label"
-            :aria-pressed="selected === node.id"
-            :data-node="node.id"
-            :data-operation="node.kind === 'operation' ? node.id : undefined"
-            @click="emit('select', node.id)">
+            :tabindex="node.exiting ? -1 : undefined"
+            :aria-hidden="node.exiting ? 'true' : undefined"
+            :aria-label="node.exiting ? undefined : node.label"
+            :aria-pressed="node.exiting ? undefined : selected === node.id"
+            :data-node="node.exiting ? undefined : node.id"
+            :data-operation="node.exiting || node.kind !== 'operation' ? undefined : node.id"
+            :data-exiting-node="node.exiting ? node.key : undefined"
+            :data-role="node.metrics.style.role"
+            @click="!node.exiting && emit('select', node.id)">
             <template v-if="node.kind === 'data'">
-              <span class="slab-stage" aria-hidden="true">
-                <span class="slab-plate" :class="{ 'is-oblique': node.spatial }"
-                  :style="{ width: node.slabSize.width + 'px', height: node.slabSize.height + 'px' }">
-                  <span class="slab-side"></span>
+              <span
+                class="slab-stage"
+                :class="{ 'is-webgl-slot': webglActive }"
+                :style="{ width: fallbackFaceWidth(node) + 'px', height: node.metrics.boxHeight + 'px' }"
+                @load.capture="onMediaLoad(node.id, $event)"
+                @error.capture="onMediaError(node.id, $event)">
+                <span
+                  class="slab-plate"
+                  :class="{ 'is-oblique': node.spatial }"
+                  :style="{
+                    width: fallbackFaceWidth(node) + 'px',
+                    height: node.metrics.boxHeight + 'px',
+                    '--tensor-fill': node.metrics.style.fill,
+                    '--tensor-border': node.metrics.style.border,
+                  }">
                   <span class="slab-face" :class="{ 'has-media': node.hasLiveMedia }">
-                    <PipelineDataView v-if="node.thumbnail && refs[node.id]" compact :node="node.thumbnail"
-                      :registry="registry" :store="store" :refs="refs" @dimensions="onDimensions(node.id, $event)" />
+                    <PipelineDataView
+                      v-if="node.thumbnail && refs[node.id]"
+                      compact
+                      :node="node.thumbnail"
+                      :registry="registry"
+                      :store="store"
+                      :refs="refs"
+                      @dimensions="onDimensions(node.id, $event)" />
                     <PipelineMiniPreview v-else-if="node.mini" :model="node.mini" />
-                    <span v-else class="slab-glyph" :data-icon="node.icon">
-                      <svg viewBox="0 0 24 24"><path :d="pipelineIconPaths[node.icon!]" /></svg>
+                    <span v-else-if="node.icon" class="slab-glyph" :data-icon="node.icon">
+                      <svg viewBox="0 0 24 24"><path :d="pipelineIconPaths[node.icon]" /></svg>
                     </span>
                   </span>
                 </span>
@@ -371,14 +873,20 @@ function stateKind(label: string) {
                 <span class="node-status" role="status">
                   <span class="status-dot" aria-hidden="true"></span>
                   <span>{{ state(node) }}</span>
+                  <span v-if="node.metrics.shapeLabel" class="shape-tag">{{ node.metrics.shapeLabel }}</span>
                 </span>
               </span>
             </template>
 
             <template v-else>
-              <span class="op-badge" :data-op-icon="node.opIcon" aria-hidden="true">
-                <svg viewBox="0 0 24 24"><path :d="operationIconPaths[node.opIcon!]" /></svg>
-                <span class="status-dot status-dot--corner"></span>
+              <span class="op-anchor-box" :class="{ 'is-webgl-slot': webglActive }">
+                <span v-if="node.metrics.style.geometryKind === 'op-sphere'" class="op-sphere-badge" :data-op-role="node.metrics.style.role" aria-hidden="true">
+                  {{ node.metrics.style.role === 'concat' ? '‖' : '+' }}
+                </span>
+                <span v-else class="op-badge" :data-op-icon="node.opIcon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path :d="operationIconPaths[node.opIcon!]" /></svg>
+                  <span class="status-dot status-dot--corner"></span>
+                </span>
               </span>
               <span class="node-caption">
                 <span class="node-label">{{ node.label }}</span>
@@ -402,13 +910,79 @@ function stateKind(label: string) {
   background: var(--color-panel);
 }
 
+.graph-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-line);
+  background: color-mix(in srgb, var(--color-panel) 92%, var(--color-stage));
+}
+
+.control-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.control-group--view {
+  margin-left: auto;
+}
+
+.graph-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-control);
+  background: var(--color-panel);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.graph-btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 6%, #ffffff);
+}
+
+.graph-btn.is-active {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, #ffffff);
+  color: var(--color-primary);
+}
+
+.graph-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.graph-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 .diagram-scroll {
   overflow-x: auto;
   overflow-y: hidden;
   min-width: 0;
-  background:
-    radial-gradient(circle, rgb(148 163 184 / 24%) 1px, transparent 1px) 0 0 / 18px 18px,
-    var(--color-stage);
+  background: var(--color-bg);
+}
+
+.diagram-scroll.is-orbiting {
+  cursor: grab;
+}
+
+.diagram-scroll.is-orbiting:active {
+  cursor: grabbing;
 }
 
 .diagram-stage {
@@ -416,21 +990,63 @@ function stateKind(label: string) {
   margin: 0 auto;
 }
 
+.diagram-stage.is-ready {
+  animation: diagram-fade-in 180ms ease-out;
+}
+
+@keyframes diagram-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.diagram-error {
+  position: absolute;
+  top: 6px;
+  left: 12px;
+  z-index: 20;
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--color-surface, #fff);
+  color: #b42318;
+  font-size: 12px;
+}
+
+.pipeline-webgl {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.pipeline-webgl.is-interactive {
+  pointer-events: auto;
+}
+
+.pipeline-webgl.is-hidden {
+  display: none;
+}
+
 .diagram-edges {
   position: absolute;
   inset: 0;
-  z-index: 20;
+  z-index: 5;
   overflow: visible;
   pointer-events: none;
 }
 
 .diagram-node {
   position: absolute;
+  z-index: 12;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 2px 1px;
+  justify-content: flex-end;
+  gap: 3px;
+  padding: 2px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -438,11 +1054,16 @@ function stateKind(label: string) {
   font: inherit;
   text-align: center;
   cursor: pointer;
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
 }
 
-.diagram-node:hover {
+.diagram-node:hover:not(.is-webgl) {
   background: rgb(255 255 255 / 42%);
+}
+
+.diagram-node.is-webgl.selected .node-caption {
+  background: color-mix(in srgb, var(--color-primary) 12%, #ffffff);
+  box-shadow: 0 0 0 1.5px var(--color-primary);
 }
 
 .diagram-node:focus-visible {
@@ -450,35 +1071,37 @@ function stateKind(label: string) {
   outline-offset: 2px;
 }
 
-/* Browser-plane axes: image plane x=0 rotated CCW around vertical +z axis with clear perspective */
 .slab-stage {
-  width: 88px;
-  height: 100px;
+  position: absolute;
+  top: var(--body-center-y);
+  left: 50%;
+  transform: translate(-50%, -50%);
   display: flex;
   align-items: center;
   justify-content: center;
-  perspective: 540px;
+  max-width: 100%;
+  min-height: 0;
+}
+
+.slab-stage.is-webgl-slot {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.diagram-node.state-error .slab-stage.is-webgl-slot {
+  opacity: 1;
 }
 
 .slab-plate {
   position: relative;
-  transform-style: preserve-3d;
-  transform: rotateY(14deg);
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 4px;
 }
 
 .slab-plate.is-oblique {
-  transform: rotateY(42deg);
-}
-
-.diagram-node:hover .slab-plate.is-oblique,
-.diagram-node.selected .slab-plate.is-oblique {
-  transform: rotateY(20deg) translateY(-2px);
-}
-
-.diagram-node:hover .slab-plate:not(.is-oblique),
-.diagram-node.selected .slab-plate:not(.is-oblique) {
-  transform: rotateY(4deg) translateY(-2px);
+  transform: skewY(v-bind(faceAngle));
+  box-shadow: 4px -3px 0 color-mix(in srgb, var(--tensor-fill, #fde6b4) 70%, #ffffff);
 }
 
 .slab-face {
@@ -489,10 +1112,10 @@ function stateKind(label: string) {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border-radius: 5px;
-  background: var(--color-panel);
-  border: 1.5px solid var(--wb-slab-border, #a9b8ca);
-  box-shadow: -6px 8px 16px rgb(24 32 44 / 13%);
+  border-radius: 4px;
+  background: var(--tensor-fill, var(--color-panel));
+  border: 1.5px solid var(--tensor-border, #a9b8ca);
+  box-shadow: -3px 5px 12px rgb(24 32 44 / 10%);
 }
 
 .slab-face.has-media {
@@ -500,25 +1123,9 @@ function stateKind(label: string) {
   padding: 0;
 }
 
-.slab-side {
-  position: absolute;
-  top: 1px;
-  left: -5px;
-  width: 5px;
-  height: calc(100% - 2px);
-  border-radius: 3px 0 0 3px;
-  background: var(--wb-slab-side, #cdd7e4);
-  border: 1px solid var(--wb-slab-border, #a9b8ca);
-  border-right: 0;
-}
-
 .diagram-node.selected .slab-face {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px var(--wb-active-soft), -6px 10px 18px rgb(37 92 153 / 22%);
-}
-
-.diagram-node.state-ready .slab-face {
-  border-color: color-mix(in srgb, var(--node-color) 65%, var(--wb-slab-border, #a9b8ca));
+  box-shadow: 0 0 0 2px var(--wb-active-soft), -3px 6px 14px rgb(37 92 153 / 22%);
 }
 
 .diagram-node.state-error .slab-face {
@@ -534,8 +1141,8 @@ function stateKind(label: string) {
 }
 
 .slab-glyph svg {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
@@ -574,35 +1181,81 @@ function stateKind(label: string) {
   object-fit: cover;
 }
 
-/* Compact operation node badge */
+.op-anchor-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 30px;
+}
+
+.diagram-node.operation .op-anchor-box {
+  position: absolute;
+  top: calc(var(--body-center-y) - 11px);
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  flex: none;
+  transform: translateX(-50%);
+}
+
+.diagram-node.data .node-caption,
+.diagram-node.operation .node-caption {
+  position: absolute;
+  top: var(--caption-top);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.diagram-node.operation .node-caption {
+  width: max-content;
+  max-width: 72px;
+}
+
+.op-anchor-box.is-webgl-slot {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.op-sphere-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #4ade80;
+  border: 1.5px solid #15803d;
+  color: #064e3b;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 2px 6px rgb(21 128 61 / 22%);
+}
+
 .op-badge {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
   background: color-mix(in srgb, var(--node-color) 12%, #ffffff);
   border: 1.5px solid var(--node-color);
   color: color-mix(in srgb, var(--node-color) 75%, #18202c);
   box-shadow: 0 2px 6px rgb(24 32 44 / 8%);
-  transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
 }
 
-.diagram-node.operation:hover .op-badge {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 10px rgb(24 32 44 / 12%);
-}
-
-.diagram-node.operation.selected .op-badge {
-  background: color-mix(in srgb, var(--node-color) 20%, #ffffff);
+.diagram-node.operation.selected .op-badge,
+.diagram-node.operation.selected .op-sphere-badge {
   box-shadow: 0 0 0 2.5px var(--wb-active-soft), 0 0 0 4px var(--color-primary);
 }
 
 .op-badge svg {
-  width: 16px;
-  height: 16px;
+  width: 13px;
+  height: 13px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.75;
@@ -610,18 +1263,21 @@ function stateKind(label: string) {
   stroke-linejoin: round;
 }
 
-/* Readable front-facing caption & status */
 .node-caption {
   display: grid;
   gap: 1px;
   width: 100%;
   min-width: 0;
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 86%);
+  backdrop-filter: blur(2px);
 }
 
 .node-label {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.18;
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -633,10 +1289,20 @@ function stateKind(label: string) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 3px;
   font-size: 9.5px;
   line-height: 1.15;
   color: var(--color-muted);
+}
+
+.shape-tag {
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-line) 55%, #ffffff);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
 }
 
 .status-dot {
@@ -672,47 +1338,11 @@ function stateKind(label: string) {
 .state-error .node-status { color: var(--wb-err-text, #9f2323); }
 .state-stale .status-dot { background: #b47b2b; }
 
-.stage-controls {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--color-line);
-  background: color-mix(in srgb, var(--color-panel) 92%, var(--color-stage));
-}
-
-.stage-batch-btn {
-  padding: 2px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--color-control);
-  background: var(--color-panel);
-  color: var(--color-text);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease;
-}
-
-.stage-batch-btn:hover:not(:disabled) {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 6%, #ffffff);
-}
-
-.stage-batch-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
 .stage-box {
   position: absolute;
-  z-index: 2;
+  z-index: 4;
   pointer-events: none;
-  border-radius: 12px;
-  border: 1.5px dashed color-mix(in srgb, var(--stage-accent) 62%, transparent);
-  background: color-mix(in srgb, var(--stage-accent) 4.5%, #ffffff);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stage-accent) 8%, transparent);
-  transition: border-color 180ms ease, background-color 180ms ease;
+  border-top: 1px solid color-mix(in srgb, var(--stage-accent) 30%, transparent);
 }
 
 .stage-box-header {
@@ -761,9 +1391,11 @@ function stateKind(label: string) {
 }
 
 .stage-icon-btn {
+  position: relative;
+  z-index: 15;
   pointer-events: auto;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border-radius: 5px;
   border: 1px solid color-mix(in srgb, var(--stage-accent) 32%, transparent);
@@ -774,7 +1406,6 @@ function stateKind(label: string) {
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 140ms ease, transform 140ms ease;
 }
 
 .stage-icon-btn:hover {
@@ -786,9 +1417,7 @@ function stateKind(label: string) {
   outline-offset: 1px;
 }
 
-/* Collapsed stacked module card */
 .diagram-node.stage-card {
-  position: absolute;
   padding: 5px 6px 5px;
   gap: 4px;
   justify-content: space-between;
@@ -798,33 +1427,28 @@ function stateKind(label: string) {
   box-shadow:
     3px 3px 0 -1px color-mix(in srgb, var(--stage-accent) 14%, #ffffff),
     3px 3px 0 0 var(--stage-accent),
-    6px 6px 0 -1px color-mix(in srgb, var(--stage-accent) 8%, #ffffff),
-    6px 6px 0 0 color-mix(in srgb, var(--stage-accent) 55%, transparent),
-    0 6px 14px rgb(24 32 44 / 12%);
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease;
+    0 5px 12px rgb(24 32 44 / 10%);
 }
 
-.diagram-node.stage-card:hover {
-  background: #ffffff;
-  transform: translateY(-2px);
+.diagram-node.stage-card.is-webgl {
+  background: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--stage-accent) 70%, transparent);
+  box-shadow: none;
 }
 
 .diagram-node.stage-card.selected {
   box-shadow:
     0 0 0 2.5px var(--wb-active-soft),
-    0 0 0 4.5px var(--stage-accent),
-    3px 3px 0 0 var(--stage-accent),
-    6px 6px 0 0 color-mix(in srgb, var(--stage-accent) 55%, transparent);
+    0 0 0 4px var(--stage-accent);
 }
 
 .diagram-node.stage-card.has-cursor:not(.selected) {
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--stage-accent) 32%, transparent),
-    3px 3px 0 0 var(--stage-accent),
-    6px 6px 0 0 color-mix(in srgb, var(--stage-accent) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--stage-accent) 36%, transparent);
 }
 
 .stage-stack-top {
+  position: relative;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -845,14 +1469,109 @@ function stateKind(label: string) {
   white-space: nowrap;
 }
 
+.stage-slices-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  flex: 1;
+  min-height: 32px;
+  overflow: hidden;
+}
+
+.stage-slices-body.is-webgl-backing {
+  position: relative;
+}
+
+.stage-hidden-loaders {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.compressed-strip, .stage-preview-grid { transform: skewY(v-bind(faceAngle)); }
+
+.compressed-strip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.compressed-slice {
+  position: relative;
+  border: 1px solid;
+  border-radius: 2px;
+  box-shadow: 2px -2px 0 rgb(255 255 255 / 70%);
+  overflow: hidden;
+}
+
+.compressed-slice-stripe {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 3px;
+}
+
+.stage-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  width: 100%;
+  height: 48px;
+}
+
+.stage-preview-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.stage-preview-cell {
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--color-stage);
+}
+
+.stage-preview-cell :deep(.data-view),
+.stage-preview-cell :deep(figure),
+.stage-preview-cell :deep(.preview-image),
+.stage-preview-cell :deep(img) {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  object-fit: cover;
+}
+
+.stage-preview-cell :deep(figcaption),
+.stage-preview-cell :deep(.preview p) {
+  display: none;
+}
+
 .stage-caption {
   gap: 1px;
 }
 
+.diagram-node.is-orbit-pass {
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .diagram-node, .slab-plate, .op-badge, .stage-box, .stage-card, .stage-batch-btn, .stage-icon-btn {
+  .diagram-stage.is-ready { animation: none; }
+  .diagram-node, .op-badge, .graph-btn, .stage-icon-btn {
     transition: none;
     animation: none;
   }
+}
+
+:global(html[data-reduced-motion]) .diagram-stage.is-ready,
+:global(html[data-reduced-motion]) .diagram-node,
+:global(html[data-reduced-motion]) .op-badge,
+:global(html[data-reduced-motion]) .graph-btn,
+:global(html[data-reduced-motion]) .stage-icon-btn {
+  transition: none;
+  animation: none;
 }
 </style>

@@ -232,16 +232,49 @@ export function resolveDefinition(algorithm: Algorithm, registry: PipelineRegist
   }
 
   const stages = new Set<string>()
+  const stageOwners = new Map<string, string>()
   function readStage(stage: Stage) {
-    const at = 'stages/' + stage.id
+    const at = algorithm.id + '/stages/' + stage.id
     if (!stage.id || stages.has(stage.id)) invalid(at, '阶段 ID 为空或重复')
     stages.add(stage.id)
     for (const id of [...stage.dataNodeIds, ...stage.inputNodeIds, ...stage.outputNodeIds]) lookup(data, id, at)
     for (const id of stage.previewNodeIds ?? []) lookup(data, id, at)
-    for (const id of stage.operationNodeIds) lookup(operations, id, at)
+    const members = new Set(stage.operationNodeIds)
+    const local = new Set<string>()
+    const incoming = new Set<string>()
+    const outgoing = new Set(graph.outputNodeIds)
+    for (const id of stage.operationNodeIds) {
+      const operation = lookup(operations, id, at)
+      const owner = stageOwners.get(id)
+      if (owner) invalid(at + '/' + id, '操作已归属阶段 ' + owner)
+      stageOwners.set(id, stage.id)
+      for (const data of operation.outputs.values()) local.add(data.id)
+    }
+    for (const op of sequence) {
+      for (const input of op.inputs.values()) {
+        if (!members.has(op.node.id)) outgoing.add(input.id)
+        else if (!local.has(input.id)) incoming.add(input.id)
+      }
+    }
+    for (const id of incoming) {
+      if (!stage.inputNodeIds.includes(id)) invalid(at + '/' + id, '缺少阶段输入')
+    }
+    for (const id of stage.inputNodeIds) {
+      if (!incoming.has(id)) invalid(at + '/' + id, '阶段未使用此输入')
+    }
+    for (const id of local) {
+      if (outgoing.has(id) && !stage.outputNodeIds.includes(id)) invalid(at + '/' + id, '缺少阶段输出')
+    }
+    for (const id of [...stage.outputNodeIds, ...(stage.previewNodeIds ?? [])]) {
+      if (!local.has(id)) invalid(at + '/' + id, '输出或预览并非来自本阶段')
+    }
+    for (const id of stage.dataNodeIds) {
+      if (!local.has(id) && !incoming.has(id)) invalid(at + '/' + id, '数据与本阶段无关')
+    }
     for (const step of stage.steps) {
       const stepAt = at + '/' + step.id
       const operation = step.operationNodeId ? lookup(operations, step.operationNodeId, stepAt) : undefined
+      if (operation && !members.has(operation.node.id)) invalid(stepAt + '/' + operation.node.id, '步骤引用了其他阶段的操作')
       for (const id of step.dataNodeIds ?? []) lookup(data, id, stepAt)
       if (step.explainer) checkExplainer(step.explainer, stepAt, operation)
       steps.push(step)

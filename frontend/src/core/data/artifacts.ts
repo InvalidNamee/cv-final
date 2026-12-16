@@ -5,6 +5,7 @@ import type { DataStore } from './store'
 
 type ValueInfo = Pick<RuntimeValue, 'schema' | 'metadata'>
 export type StoredArtifact = ValueInfo & (
+  | { kind: 'json'; value: unknown }
   | { kind: 'blob'; blob: Blob }
   | { kind: 'opencv-mat'; rows: number; cols: number; type: number; bytes: Uint8Array<ArrayBuffer> }
 )

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
 import Button from 'primevue/button'
-import Tree from 'primevue/tree'
+import AlgorithmTree from './AlgorithmTree.vue'
 import type { TreeNode } from 'primevue/treenode'
 
 defineProps<{
@@ -37,18 +37,8 @@ const emit = defineEmits<{
       </Button>
     </div>
     <div v-if="open" class="sidebar-body">
-      <Tree :expanded-keys="expandedKeys" :selection-keys="selectionKeys" :value="tree" selection-mode="single"
-        @update:expanded-keys="emit('update:expandedKeys', $event)" @node-select="emit('select', $event)">
-        <template #nodetoggleicon="{ expanded }">
-          <ChevronRight :size="14" class="tree-chevron" :class="{ 'is-expanded': expanded }" data-tree-chevron aria-hidden="true" />
-        </template>
-        <template #default="{ node }">
-          <span class="tree-node-row">
-            <span class="tree-node-text">{{ node.label }}</span>
-            <span v-if="node.data && node.data.compatible === false" class="compat-tag">需换素材</span>
-          </span>
-        </template>
-      </Tree>
+      <AlgorithmTree :expanded-keys="expandedKeys" :selection-keys="selectionKeys" :tree="tree"
+        @update:expanded-keys="emit('update:expandedKeys', $event)" @select="emit('select', $event)" />
     </div>
   </aside>
 </template>
@@ -100,76 +90,4 @@ const emit = defineEmits<{
   justify-content: center;
 }
 .sidebar-body { min-width: 0; }
-.work-library :deep(.p-tree) { padding: 0; font-size: var(--text-small); }
-.work-library :deep(.p-tree-root-children),
-.work-library :deep(.p-tree-node-children) { padding-left: 0.65rem; }
-.work-library :deep(.p-tree-node-content) {
-  display: flex;
-  align-items: center;
-  padding: 0.3rem 0.48rem;
-  border-radius: var(--radius-sm);
-  gap: 0.25rem;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-.work-library :deep(.p-tree-node-content:hover) {
-  background: color-mix(in srgb, var(--wb-active-soft) 65%, transparent);
-}
-.work-library :deep(.p-tree-node-label) { order: 1; flex: 1 1 auto; min-width: 0; }
-.work-library :deep(.p-tree-node-toggle-button) {
-  order: 2;
-  margin-inline-start: auto;
-  width: 1.4rem;
-  height: 1.4rem;
-  padding: 0;
-  flex-shrink: 0;
-  color: var(--color-muted);
-}
-.work-library :deep(.p-tree-node-leaf > .p-tree-node-content .p-tree-node-toggle-button) { display: none; }
-.work-library :deep(.p-tree-node:not(.p-tree-node-leaf) > .p-tree-node-content) {
-  font-weight: 600;
-  color: var(--color-muted);
-}
-.work-library :deep(.p-tree-node:not(.p-tree-node-leaf) > .p-tree-node-content:hover) {
-  background: color-mix(in srgb, var(--wb-active-soft) 55%, transparent);
-  color: var(--color-text);
-}
-.work-library :deep(.p-tree-node[aria-selected="true"] > .p-tree-node-content),
-.work-library :deep(.p-tree-node-content.p-tree-node-selected) {
-  background: var(--wb-active-soft);
-  color: var(--color-primary-hover);
-  font-weight: 600;
-  box-shadow: inset 3px 0 0 var(--wb-active-border);
-}
-.tree-chevron {
-  transition: transform 160ms ease;
-}
-.tree-chevron.is-expanded {
-  transform: rotate(90deg);
-}
-.tree-node-row {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  min-width: 0;
-}
-.tree-node-text {
-  min-width: 0;
-}
-.compat-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.04rem 0.34rem;
-  border-radius: 999px;
-  font-size: 0.68rem;
-  font-weight: 500;
-  line-height: 1.3;
-  color: var(--color-muted);
-  background: color-mix(in srgb, var(--color-line) 55%, transparent);
-  border: 1px solid var(--color-line);
-}
-@media (prefers-reduced-motion: reduce) {
-  .tree-chevron { transition: none; }
-}
 </style>

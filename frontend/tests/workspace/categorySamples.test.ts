@@ -8,8 +8,8 @@ import type { OperationCall, OperationImplementation } from '../../src/core/exec
 import { openCvArtifactCodec } from '../../src/executors/opencv/persistence'
 import type { SavedRun } from '../../src/core/execution/runJournal'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { classicExperiments } from '../../src/algorithms/classicExperiments'
-import { canny } from '../../src/algorithms/edge-detection/canny'
+import { basicExperiments } from '../../src/algorithms/basic'
+import { canny } from '../../src/algorithms/basic/canny'
 import { pipelineRegistrations } from '../../src/app/pipelineRegistry'
 import { createExperimentDatabase, type ExperimentDatabase } from '../../src/core/data/experimentDatabase'
 import { createPipelineRegistry } from '../../src/core/registry/registry'
@@ -65,9 +65,10 @@ function open(database: ExperimentDatabase, categoryId: string, algorithm = cann
   return { wrapper, select, waitForSample, button, chooseSaved }
 }
 
-test('五个经典实验共用素材，切回可恢复旧 Canny 及 FAST 标记图', async () => {
+test('迁入基础分类的实验共用素材，且孤立分类记录不影响 Canny 恢复', async () => {
   const db = createExperimentDatabase('classic-switch:' + crypto.randomUUID())
-  const categoryId = 'edge-detection'
+  const categoryId = 'basic-image-processing'
+  await db.write([['category-selected:edge-detection', 'missing-legacy-sample']])
   const invoke = vi.fn(outputBlobs)
   const first = open(db, categoryId, canny, invoke)
   await first.select('视频帧 · 1.50 s', 1.5)
@@ -91,7 +92,7 @@ test('五个经典实验共用素材，切回可恢复旧 Canny 及 FAST 标记�
   await waitForImage('边缘图')
   expect(invoke).toHaveBeenCalledTimes(7)
   expect(app.wrapper.find('[aria-label="运行历史"]').exists()).toBe(false)
-  for (const name of ['高斯平滑', '直方图均衡化', '预设核卷积', 'FAST 角点检测', 'Canny 边缘检测']) {
+  for (const name of ['高斯平滑', '直方图均衡化', '预设核卷积', 'Canny 边缘检测']) {
     await pick(name)
     for (const button of app.wrapper.findAll('.pipeline button[data-operation]')) {
       await button.trigger('click')
@@ -101,16 +102,9 @@ test('五个经典实验共用素材，切回可恢复旧 Canny 及 FAST 标记�
       expect(inspector.text().includes('。'), button.text()).toBe(true)
     }
   }
-  await pick('FAST 角点检测')
-  await app.button('运行全部').trigger('click')
-  await waitForImage('角点标记图')
-  const fastCalls = invoke.mock.calls.length
-  await pick('Canny 边缘检测')
   await waitForImage('边缘图')
-  await pick('FAST 角点检测')
-  await waitForImage('角点标记图')
-  await vi.waitFor(() => expect(app.wrapper.get('.status-line').text()).toContain('已恢复'))
-  expect(invoke).toHaveBeenCalledTimes(fastCalls)
+  expect(invoke).toHaveBeenCalledTimes(7)
+  expect(await db.read('category-selected:edge-detection')).toBe('missing-legacy-sample')
   app.wrapper.unmount()
   await db.close()
 })
@@ -190,7 +184,7 @@ test('刷新只恢复最新兼容当前状态，不再提供历史对比或回�
   const name = 'current-ui:' + crypto.randomUUID()
   const invoke = vi.fn(outputBlobs)
   const database = createExperimentDatabase(name)
-  const first = open(database, 'edge-detection', canny, invoke)
+  const first = open(database, 'basic-image-processing', canny, invoke)
   await first.select('保留原图')
   await first.waitForSample('保留原图')
   for (const low of [60, 80]) {
@@ -212,10 +206,11 @@ test('刷新只恢复最新兼容当前状态，不再提供历史对比或回�
   first.wrapper.unmount()
   await database.close()
   const reopened = createExperimentDatabase(name)
-  const current = open(reopened, 'edge-detection', canny, invoke)
+  const current = open(reopened, 'basic-image-processing', canny, invoke)
   await vi.waitFor(() => expect(current.wrapper.get('.status-line').text()).toContain('已恢复'))
   expect(current.wrapper.get('.status-line').text()).toContain('成功')
   expect(current.wrapper.findAllComponents(InputNumber)[0].props('modelValue')).toBe(80)
+  await vi.waitFor(() => expect(current.wrapper.find('.pipeline button[aria-label="边缘图"]').exists()).toBe(true))
   await current.wrapper.get('.pipeline button[aria-label="边缘图"]').trigger('click')
   await vi.waitFor(() => expect(current.wrapper.get('.step-detail img').attributes('alt')).toBe('边缘图'))
   for (const label of ['运行历史', '开始回放', '加入对比']) expect(current.wrapper.find('[aria-label="' + label + '"]').exists()).toBe(false)
@@ -228,7 +223,7 @@ test('刷新只恢复最新兼容当前状态，不再提供历史对比或回�
 test('部分运行可原位续跑，恢复和下一步保留旧记录与原有预览', async () => {
   const db = createExperimentDatabase('resume:' + crypto.randomUUID())
   const invoke = vi.fn(outputBlobs)
-  const first = open(db, 'edge-detection', canny, invoke)
+  const first = open(db, 'basic-image-processing', canny, invoke)
   await first.select('续跑素材')
   await first.waitForSample('续跑素材')
   await first.button('单步运行').trigger('click')
@@ -236,7 +231,7 @@ test('部分运行可原位续跑，恢复和下一步保留旧记录与原有�
   const [previous] = await db.list<SavedRun>(currentPrefix(canny.id))
   first.wrapper.unmount()
 
-  const resumed = open(db, 'edge-detection', canny, invoke)
+  const resumed = open(db, 'basic-image-processing', canny, invoke)
   await vi.waitFor(() => expect(resumed.wrapper.get('.pipeline').text()).toContain('下一步'))
   await vi.waitFor(() => expect(resumed.wrapper.findAll('.pipeline img')).toHaveLength(2))
   expect(resumed.wrapper.get('.status-line').text()).toContain('已恢复')
@@ -259,10 +254,10 @@ test('部分运行可原位续跑，恢复和下一步保留旧记录与原有�
 test('兼容记录中只恢复可读产物和依赖仍就绪的分支，换回素材可以再恢复', async () => {
   const db = createExperimentDatabase('missing-artifact:' + crypto.randomUUID())
   const invoke = vi.fn(outputBlobs)
-  const first = open(db, 'edge-detection', canny, invoke)
+  const first = open(db, 'basic-image-processing', canny, invoke)
   await first.select('保存的图')
   await first.waitForSample('保存的图')
-  const id = await db.read<string>('category-selected:edge-detection')
+  const id = await db.read<string>('category-selected:basic-image-processing')
   await first.button('运行全部').trigger('click')
   await vi.waitFor(() => expect(first.wrapper.get('.status-line').text()).toContain('处理完成'))
   const [record] = await db.list<SavedRun>(currentPrefix(canny.id))
@@ -271,7 +266,7 @@ test('兼容记录中只恢复可读产物和依赖仍就绪的分支，换回�
   const read = db.read
   const missing = new Set(['magnitude', 'classes'].map(node => 'artifact:' + record.steps.find(step => step.artifacts[node])?.artifacts[node]))
   db.read = key => missing.has(key) ? Promise.resolve(undefined) : read(key)
-  const restored = open(db, 'edge-detection', canny, invoke)
+  const restored = open(db, 'basic-image-processing', canny, invoke)
   await vi.waitFor(() => expect(restored.wrapper.get('.status-line').text()).toContain('已恢复'))
   expect(restored.wrapper.get('.status-line').text()).toContain('部分完成')
   const images = () => restored.wrapper.findAll('.pipeline img').map(img => img.attributes('alt'))
@@ -294,7 +289,7 @@ test('兼容记录中只恢复可读产物和依赖仍就绪的分支，换回�
 test('恢复等待产物时修改参数，迟到的历史不会覆盖编辑', async () => {
   const db = createExperimentDatabase('recovery-race:' + crypto.randomUUID())
   const invoke = vi.fn(outputBlobs)
-  const first = open(db, 'edge-detection', canny, invoke)
+  const first = open(db, 'basic-image-processing', canny, invoke)
   await first.select('保存的图')
   await first.waitForSample('保存的图')
   first.wrapper.findAllComponents(InputNumber)[0].vm.$emit('update:modelValue', 80)
@@ -311,7 +306,7 @@ test('恢复等待产物时修改参数，迟到的历史不会覆盖编辑', as
     if (key === 'artifact:' + record.steps[0].artifacts.gray) await new Promise<void>(resolve => { complete = resolve })
     return value
   }
-  const reopened = open(db, 'edge-detection', canny, invoke)
+  const reopened = open(db, 'basic-image-processing', canny, invoke)
   await vi.waitFor(() => expect(complete).toBeDefined())
   reopened.wrapper.findAllComponents(InputNumber)[0].vm.$emit('update:modelValue', 65)
   complete()
@@ -327,7 +322,7 @@ test('恢复等待产物时修改参数，迟到的历史不会覆盖编辑', as
 test('当前运行失败可重试，持久保存失败仍保留本页有效结果', async () => {
   const db = createExperimentDatabase('current-errors:' + crypto.randomUUID())
   const invoke = vi.fn(outputBlobs)
-  const app = open(db, 'edge-detection', canny, invoke)
+  const app = open(db, 'basic-image-processing', canny, invoke)
   await app.select('旧图')
   await app.waitForSample('旧图')
   await app.button('运行全部').trigger('click')
@@ -352,7 +347,7 @@ test('当前运行失败可重试，持久保存失败仍保留本页有效结�
 test('未开始的防抖任务不产生历史记录', async () => {
   const database = createExperimentDatabase('debounce-history:' + crypto.randomUUID())
   const algorithm = { ...canny, parameters: canny.parameters?.map(spec => ({ ...spec, updatePolicy: 'debounce' as const })) }
-  const app = open(database, 'edge-detection', algorithm)
+  const app = open(database, 'basic-image-processing', algorithm)
   await app.select('A')
   await app.waitForSample('A')
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -376,7 +371,7 @@ test('另一页面清理在飞实验后迟到结果不回填，素材与编辑�
   const invoke = vi.fn<OperationImplementation['invoke']>().mockImplementationOnce(call => new Promise(resolve => {
     complete = () => resolve(outputBlobs(call))
   })).mockImplementation(outputBlobs)
-  const app = open(db, 'edge-detection', canny, invoke)
+  const app = open(db, 'basic-image-processing', canny, invoke)
   await app.select('保留素材')
   await app.waitForSample('保留素材')
   app.wrapper.findAllComponents(InputNumber)[0].vm.$emit('update:modelValue', 65)
@@ -399,7 +394,7 @@ test('另一页面清理在飞实验后迟到结果不回填，素材与编辑�
 
 test('另一页面清理等待恢复的实验后，恢复产物不会重新发布', async () => {
   const db = createExperimentDatabase('clear-restore:' + crypto.randomUUID())
-  const first = open(db, 'edge-detection', canny, outputBlobs)
+  const first = open(db, 'basic-image-processing', canny, outputBlobs)
   await first.select('保存的图')
   await first.waitForSample('保存的图')
   await first.button('运行全部').trigger('click')
@@ -413,7 +408,7 @@ test('另一页面清理等待恢复的实验后，恢复产物不会重新发�
     if (key === 'artifact:' + record.steps[0].artifacts.gray) await new Promise<void>(resolve => { complete = resolve })
     return value
   }
-  const second = open(db, 'edge-detection', canny, outputBlobs)
+  const second = open(db, 'basic-image-processing', canny, outputBlobs)
   await vi.waitFor(() => expect(complete).toBeDefined())
   const remote = createExperimentDatabase(db.name)
   await clearExperimentCaches(remote, ['canny'])
@@ -428,7 +423,7 @@ test('另一页面清理等待恢复的实验后，恢复产物不会重新发�
 test('同一 sidebar 的不同小类共用当前素材', async () => {
   const db = createExperimentDatabase('group-switch:' + crypto.randomUUID())
   const invoke = vi.fn(outputBlobs)
-  const gaussian = classicExperiments.find(item => item.id === 'gaussian')!
+  const gaussian = basicExperiments.find(item => item.id === 'gaussian')!
   const registry = createPipelineRegistry({
     ...pipelineRegistrations,
     algorithms: [canny, gaussian],
@@ -453,7 +448,7 @@ test('同一 sidebar 的不同小类共用当前素材', async () => {
 })
 
 test.each([
-  ['edge-detection', 'canny', '示例图像'],
+  ['basic-image-processing', 'canny', '示例图像'],
   ['basic-image-processing', 'color-space', '示例图像'],
   ['feature-extraction', 'harris', '纹理样例'],
 ] as const)('%s 无记忆时自动加载首个兼容图像样例，不写入用户素材库且不自动运行', async (categoryId, algorithmId, expectedName) => {
@@ -486,14 +481,14 @@ test.each([
 test('分类已有最近记忆时优先恢复记忆素材，不被默认样例覆盖；抢先选图也不被迟到样例覆盖', async () => {
   const db = createExperimentDatabase('priority-race:' + crypto.randomUUID())
   const invoke = vi.fn(outputBlobs)
-  const first = open(db, 'edge-detection', canny, invoke)
+  const first = open(db, 'basic-image-processing', canny, invoke)
   await first.select('用户保存图')
   await first.waitForSample('用户保存图')
   first.wrapper.unmount()
 
   const fetchUnused = vi.fn()
   vi.stubGlobal('fetch', fetchUnused)
-  const restored = open(db, 'edge-detection', canny, invoke)
+  const restored = open(db, 'basic-image-processing', canny, invoke)
   await vi.waitFor(() => expect(restored.wrapper.get('.status-line').text()).toContain('用户保存图'))
   expect(restored.wrapper.get('.work-toolbar').text()).not.toContain('用户保存图')
   expect(fetchUnused).not.toHaveBeenCalled()
@@ -502,7 +497,7 @@ test('分类已有最近记忆时优先恢复记忆素材，不被默认样例�
   let resolveSlowDemo!: (response: { ok: boolean; blob: () => Promise<Blob> }) => void
   vi.stubGlobal('fetch', vi.fn(() => new Promise(resolve => { resolveSlowDemo = resolve })))
   const freshDb = createExperimentDatabase('race-fresh:' + crypto.randomUUID())
-  const racing = open(freshDb, 'edge-detection', canny, invoke)
+  const racing = open(freshDb, 'basic-image-processing', canny, invoke)
   await vi.waitFor(() => expect(resolveSlowDemo).toBeDefined())
   await racing.select('抢先手动选图')
   await racing.waitForSample('抢先手动选图')
@@ -519,7 +514,7 @@ test('分类已有最近记忆时优先恢复记忆素材，不被默认样例�
 test('默认样例加载失败时保持禁用运行并提示用户可手动选择', async () => {
   const db = createExperimentDatabase('demo-fail:' + crypto.randomUUID())
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
-  const app = open(db, 'edge-detection', canny)
+  const app = open(db, 'basic-image-processing', canny)
   try {
     await vi.waitFor(() => expect(app.wrapper.find('[role="alert"]').exists()).toBe(true))
     expect(app.wrapper.get('[role="alert"]').text()).toContain('默认样例加载失败')

@@ -93,7 +93,7 @@ export function projectPipeline(plan: ResolvedPipeline) {
     for (const opId of orderedOps) {
       const op = opMap.get(opId)!
       for (const dataNode of op.inputs.values()) {
-        if (!internalDataSet.has(dataNode.id) && !externalInputsSet.has(dataNode.id)) {
+        if (!producedSet.has(dataNode.id) && !externalInputsSet.has(dataNode.id)) {
           externalInputsSet.add(dataNode.id)
           inputNodeIds.push(dataNode.id)
         }
@@ -186,7 +186,8 @@ export function projectPipeline(plan: ResolvedPipeline) {
     producers,
     stages: projectedStages,
     graph: plan.sequence.map(({ node, definition, inputs, outputs }, index) => ({
-      id: node.id, label: node.label ?? definition.label, stage: stageNames.get(node.id), color: colors[index % colors.length],
+      id: node.id, operationId: node.operationId, visualRole: node.visualRole,
+      label: node.label ?? definition.label, stage: stageNames.get(node.id), color: colors[index % colors.length],
       inputs: [...inputs].map(([port, data]) => ({ port, data })),
       outputs: [...outputs].map(([port, data]) => ({ port, data })),
     })),

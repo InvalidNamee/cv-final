@@ -1,7 +1,7 @@
-import type { DataSchema } from '../core/schema/data'
-import type { DataNode, Edge } from '../core/schema/pipeline'
-import type { RendererConfig } from '../core/schema/presentation'
-import { rgba } from '../operations/opencv/definitions'
+import type { DataSchema } from '../../core/schema/data'
+import type { DataNode, Edge } from '../../core/schema/pipeline'
+import type { RendererConfig } from '../../core/schema/presentation'
+import { rgba } from '../../operations/opencv/definitions'
 
 export const classicImageContract = {
   inputs: [{ name: 'image', schema: rgba, required: true, minCount: 1, maxCount: 1 }],

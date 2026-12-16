@@ -653,9 +653,25 @@ export const openCvExecutor: ExecutorRegistration = {
   ],
 }
 
+const EMPTY_PNG = new Blob(
+  [Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII='), c => c.charCodeAt(0))],
+  { type: 'image/png' },
+)
+
 export async function renderImagePreview(data: RuntimeValue, options?: Readonly<Record<string, unknown>>): Promise<PreviewValue> {
-  if (data.value instanceof Blob) {
-    return { blob: data.value, schema: { type: 'encoded-image' }, metadata: { mediaType: data.value.type } }
+  const value = data.value
+  const field = options?.pngField
+  const encoded = value && typeof value === 'object'
+    ? typeof field === 'string' ? (value as Record<string, unknown>)[field]
+      : 'kind' in value && value.kind === 'png-base64' && 'base64' in value ? value.base64 : undefined
+    : undefined
+  const imageBlob = value instanceof Blob ? value
+    : typeof encoded === 'string'
+      ? new Blob([Uint8Array.from(atob(encoded), char => char.charCodeAt(0))], { type: 'image/png' })
+      : undefined
+  if (imageBlob) return { blob: imageBlob, schema: { type: 'encoded-image' }, metadata: { mediaType: imageBlob.type } }
+  if (typeof field === 'string' || (value && typeof value === 'object' && ('skipped' in value || 'kind' in value))) {
+    return { blob: EMPTY_PNG, schema: { type: 'encoded-image' }, metadata: { empty: true } }
   }
   const { cv } = await loadOpenCv()
   const mat = readMat(cv, data.value)

@@ -7,7 +7,8 @@ import type { RuntimeRegistry } from '../core/registry/registry'
 import type { Algorithm } from '../core/schema/pipeline'
 import type { SampleResource } from '../core/schema/sample'
 import { categorySamples as categoryDemoList } from '../samples/definitions/samples'
-import { archiveSample, createCategorySamples, type SavedSample } from '../samples/storage/categorySamples'
+import { loadDemoImage, type DemoCatalog, type DemoLoader, type DemoPair } from '../samples/definitions/backendDemos'
+import { archiveSample, blobIdentity, createCategorySamples, type SavedSample } from '../samples/storage/categorySamples'
 import type { MediaSelection } from '../samples/ui/MediaInput.vue'
 
 export interface SampleStoreOptions {
@@ -16,11 +17,13 @@ export interface SampleStoreOptions {
   registry: RuntimeRegistry
   store: DataStore
   database?: ExperimentDatabase
+  loadDemos?: DemoLoader
   onBeforeChange?: () => void
   onApplied?: (args: {
     input: RunInput
     restoredArtifacts?: Readonly<Record<string, string>>
     signal?: AbortSignal
+    preserveParameters?: boolean
   }) => void
   onSampleAccepted?: () => void
 }
@@ -38,6 +41,7 @@ async function decodeImageDimensions(blob: Blob): Promise<{ width?: number; heig
 export function useSampleStore(options: SampleStoreOptions) {
   const { algorithm, categoryId, registry, store, database } = options
 
+  const demoCatalog = shallowRef<DemoCatalog>()
   const source = shallowRef<RunInput>()
   const selections = new Map<string, { resource: SampleResource; label: string }>()
   const mediaReset = ref(0)
@@ -49,9 +53,12 @@ export function useSampleStore(options: SampleStoreOptions) {
   let selectionRevision = 0
   let selectionSave: Promise<unknown> | undefined
   let recovery: AbortController | undefined
+  let historyRecovery: AbortController | undefined
 
   const mediaInputs = algorithm?.sampleContract.inputs.filter(input => input.schema.type === 'image') ?? []
-  const categorySamples = database && categoryId ? createCategorySamples(database, categoryId) : undefined
+  const sampleScope = categoryId && mediaInputs.length > 1
+    ? categoryId + ':' + mediaInputs.map(input => input.name).join(',') : categoryId
+  const categorySamples = database && sampleScope ? createCategorySamples(database, sampleScope) : undefined
 
   const sampleIssues = computed(() => algorithm && source.value
     ? checkSample(algorithm.sampleContract, source.value.sample, registry.sampleConstraints) : [])
@@ -63,54 +70,43 @@ export function useSampleStore(options: SampleStoreOptions) {
     [algorithm?.sampleBindings[resource.role ?? resource.id], resource.dataRef])))
 
   function abortRecovery() {
+    historyRecovery?.abort()
+  }
+
+  function beginMediaRequest() {
     recovery?.abort()
+    abortRecovery()
+    recovery = new AbortController()
+    historyRecovery = new AbortController()
+    return recovery.signal
+  }
+
+  function notifyApplied(input: RunInput, restoredArtifacts?: Readonly<Record<string, string>>) {
+    const signal = historyRecovery?.signal
+    options.onApplied?.({ input, restoredArtifacts, signal, preserveParameters: signal?.aborted })
   }
 
   async function refreshSamples() {
     if (categorySamples) savedSamples.value = await categorySamples.list()
   }
 
-  async function loadDefaultDemo(request: number, signal: AbortSignal) {
-    if (!algorithm || !mediaInputs.length || typeof fetch !== 'function') return
-    const category = categoryId ? registry.categories.get(categoryId) : undefined
-    const demos = categoryDemoList(categoryId, category?.demoSampleIds)
-      .filter(sample => sample.type === 'image')
-    if (!demos.length) return
-    const role = mediaInputs[0].name
-    const targetInput = mediaInputs[0]
-    const demo = demos[0]
+  async function applyDemo(demo: DemoPair, request: number, signal: AbortSignal, remember = false) {
+    if (!algorithm) return
     try {
-      const response = await fetch(demo.url, { signal })
-      if (!response.ok) throw new Error('demo fetch failed')
-      const blob = await response.blob()
-      const dims = await decodeImageDimensions(blob)
+      const blobs = await demo.load(signal)
+      if (blobs.length !== mediaInputs.length) throw new Error('素材数量与管线不符')
+      const dimensions = await Promise.all(blobs.map(decodeImageDimensions))
+      const identities = database ? await Promise.all(blobs.map(blobIdentity)) : undefined
       if (request !== selectionRevision || signal.aborted) return
-      const metadata: Record<string, unknown> = {
-        source: 'asset',
-        asset: demo.id,
-        label: demo.name,
-        bytes: blob.size,
-        ...dims,
-      }
       const owner = store.createOwner('sample')
-      const dataRef = store.put(owner, { schema: targetInput.schema, value: blob, metadata })
-      const resource: SampleResource = {
-        id: role,
-        role,
-        type: targetInput.schema.type,
-        schema: targetInput.schema,
-        dataRef,
-        metadata,
-      }
-      const candidateSample = {
-        id: 'demo:' + demo.id,
-        name: demo.name,
-        resources: [resource],
-        relations: [],
-        tags: [],
-        metadata: {},
-      }
-      const issues = checkSample(algorithm.sampleContract, candidateSample, registry.sampleConstraints)
+      const resources = mediaInputs.map((input, index): SampleResource => {
+        const blob = blobs[index]
+        const metadata = { source: 'asset', asset: demo.id, label: demo.label, bytes: blob.size, ...dimensions[index] }
+        const dataRef = store.put(owner, { schema: input.schema, value: blob, metadata })
+        return { id: input.name, role: input.name, type: input.schema.type, schema: input.schema, dataRef, metadata }
+      })
+      const candidate = { id: 'demo:' + demo.id, name: demo.label, resources, relations: [], tags: [], metadata: {} }
+      const issues = checkSample(algorithm.sampleContract, candidate, registry.sampleConstraints)
       if (issues.length) {
         store.release(owner)
         restoreIssue.value = issues[0]
@@ -119,26 +115,65 @@ export function useSampleStore(options: SampleStoreOptions) {
       options.onBeforeChange?.()
       const previous = source.value
       selections.clear()
-      selections.set(role, { label: demo.name, resource })
-      const next: RunInput = { owner, sample: candidateSample }
+      for (const resource of resources) selections.set(resource.id, { label: demo.label, resource })
+      const next = { owner, sample: candidate }
       source.value = next
       if (previous) store.release(previous.owner)
-      if (!signal.aborted) {
-        options.onApplied?.({ input: next, signal })
-      }
+      const restoredArtifacts = identities && Object.fromEntries(resources.map((resource, index) =>
+        [algorithm.sampleBindings[resource.id], identities[index]]))
+      if (remember && categorySamples) persistSelection(next, request)
+      notifyApplied(next, remember ? undefined : restoredArtifacts)
+      if (remember) options.onSampleAccepted?.()
     } catch {
       if (request === selectionRevision && !signal.aborted) {
-        restoreIssue.value = '默认样例加载失败，请点击「选择素材」手动选择'
+        restoreIssue.value = (remember ? '样例' : '默认样例') + '加载失败，请点击「选择素材」手动选择'
       }
     }
+  }
+
+  async function loadDefaultDemo(request: number, signal: AbortSignal) {
+    if (!mediaInputs.length || typeof fetch !== 'function') return
+    const pair = demoCatalog.value?.pairs?.[0]
+    if (pair) return applyDemo(pair, request, signal)
+    if (mediaInputs.length !== 1) return
+    const category = categoryId ? registry.categories.get(categoryId) : undefined
+    const demo = (demoCatalog.value?.samples ?? categoryDemoList(categoryId, category?.demoSampleIds))
+      .find(sample => sample.type === 'image')
+    if (demo) await applyDemo({
+      id: demo.id, label: demo.name, previews: [],
+      load: async signal => [await loadDemoImage(demo, signal)],
+    }, request, signal)
+  }
+
+  async function selectDemo(pair: DemoPair) {
+    const request = ++selectionRevision
+    const signal = beginMediaRequest()
+    restoringMedia.value = true
+    restoreIssue.value = ''
+    try {
+      await applyDemo(pair, request, signal, true)
+    } finally {
+      if (request === selectionRevision) restoringMedia.value = false
+    }
+  }
+
+  function persistSelection(input: RunInput, request: number) {
+    if (!categorySamples) return
+    selectionSave = categorySamples.save(archiveSample(input, store)).then(async saved => {
+      if (request === selectionRevision && source.value) {
+        source.value = { ...source.value, sample: { ...source.value.sample, id: saved.id } }
+      }
+      await refreshSamples()
+      if (request === selectionRevision) saveIssue.value = ''
+    }).catch(() => {
+      if (request === selectionRevision) saveIssue.value = '素材仅在当前页面可用，刷新后可能丢失'
+    })
   }
 
   async function restoreMedia(id?: string) {
     if (!algorithm) return
     const request = ++selectionRevision
-    recovery?.abort()
-    recovery = new AbortController()
-    const { signal } = recovery
+    const signal = beginMediaRequest()
     if (id) {
       options.onBeforeChange?.()
       restoringMedia.value = true
@@ -146,9 +181,20 @@ export function useSampleStore(options: SampleStoreOptions) {
     }
     restoreIssue.value = ''
     try {
+      const active = options.loadDemos && !id
+        ? options.loadDemos(algorithm, signal).catch(() => undefined) : undefined
       const last = categorySamples ? await categorySamples.get(id) : undefined
       if (request !== selectionRevision || signal.aborted) return
+      if (active) {
+        const catalog = await active
+        if (request !== selectionRevision || signal.aborted) return
+        demoCatalog.value = catalog
+      }
       if (!last) {
+        if (!id && active && !demoCatalog.value && !algorithm.defaultSampleIds.length) {
+          restoreIssue.value = '无法读取本地后端样例，请启动服务后重试或手动选择素材'
+          return
+        }
         if (!id) await loadDefaultDemo(request, signal)
         return
       }
@@ -174,7 +220,7 @@ export function useSampleStore(options: SampleStoreOptions) {
       if (!signal.aborted) {
         const artifacts = Object.fromEntries(last.resources.map(({ resource, artifactId }) =>
           [algorithm.sampleBindings[resource.role ?? resource.id], artifactId]))
-        options.onApplied?.({ input: next, restoredArtifacts: artifacts, signal })
+        notifyApplied(next, artifacts)
       }
       if (id && !sampleIssues.value.length && categorySamples) {
         options.onSampleAccepted?.()
@@ -195,6 +241,7 @@ export function useSampleStore(options: SampleStoreOptions) {
     if (!selection) return
     const request = ++selectionRevision
     recovery?.abort()
+    abortRecovery()
     options.onBeforeChange?.()
     restoringMedia.value = false
     restoreIssue.value = ''
@@ -239,17 +286,7 @@ export function useSampleStore(options: SampleStoreOptions) {
     }
     if (previous) store.release(previous.owner)
     if (source.value && !sampleIssues.value.length) options.onSampleAccepted?.()
-    if (categorySamples && selection && source.value && !sampleIssues.value.length) {
-      selectionSave = categorySamples.save(archiveSample(source.value, store)).then(async saved => {
-        if (request === selectionRevision && source.value) {
-          source.value = { ...source.value, sample: { ...source.value.sample, id: saved.id } }
-        }
-        await refreshSamples()
-        if (request === selectionRevision) saveIssue.value = ''
-      }).catch(() => {
-        if (request === selectionRevision) saveIssue.value = '素材仅在当前页面可用，刷新后可能丢失'
-      })
-    }
+    if (source.value && !sampleIssues.value.length) persistSelection(source.value, request)
   }
 
   function sampleCompatibility(sample: SavedSample) {
@@ -263,12 +300,15 @@ export function useSampleStore(options: SampleStoreOptions) {
 
   function dispose() {
     recovery?.abort()
+    abortRecovery()
     selectionRevision++
     if (source.value) store.release(source.value.owner)
   }
 
   return {
     source,
+    demoCatalog,
+    selectDemo,
     selections,
     mediaInputs,
     mediaReset,

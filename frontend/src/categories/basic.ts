@@ -1,5 +1,5 @@
 import { defineCategory, type Category } from '../core/schema/sample'
-import { classicImageContract } from '../algorithms/classicImage'
+import { classicImageContract } from '../algorithms/shared/classicImage'
 
 export const basicCategory: Category = defineCategory({
   id: 'basic-image-processing',

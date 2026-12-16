@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module'
 import type { Mat } from '@techstark/opencv-js'
 import { beforeAll, expect, test, vi } from 'vitest'
-import { basicExperiments } from '../../src/algorithms/basicExperiments'
+import { basicExperiments } from '../../src/algorithms/basic'
 import { pipelineRegistry } from '../../src/app/pipelineRegistry'
 import { createDataStore } from '../../src/core/data/store'
 import { createRunManager } from '../../src/core/execution/runManager'

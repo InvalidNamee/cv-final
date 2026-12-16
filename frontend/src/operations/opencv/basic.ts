@@ -170,7 +170,7 @@ export const basicOperations: readonly OperationDefinition[] = [
     parameters: [gaborTheta, gaborSize, gaborSigma, gaborLambda, gaborGamma],
     implementations: [openCvSpec('gabor-kernel')],
     presentation: {
-      description: '浏览器 OpenCV.js 未提供 Gabor 核函数，本步按公式生成实际核系数：x′ 沿方向 θ 展开，λ 控制条纹周期，σ 控制包络宽度，γ 控制横纵比。后续滤波仍调用 OpenCV 的 filter2D。',
+      description: '浏览器 OpenCV.js 未提供 Gabor 核函数，本步按公式生成实际核系数：核大小 kernel 决定邻域范围，x′ 沿方向 θ（theta）展开，λ（lambda）控制条纹周期，σ（sigma）控制包络宽度，γ（gamma）控制横纵比。后续滤波仍调用 OpenCV 的 filter2D。',
       formulas: [{ label: 'Gabor 核', latex: 'g(x,y)=\\exp\\!\\left(-\\frac{x\'^2+\\gamma^2y\'^2}{2\\sigma^2}\\right)\\cos\\!\\left(\\frac{2\\pi x\'}{\\lambda}\\right),\\quad x\'=x\\cos\\theta+y\\sin\\theta' }],
       codeTemplates: [{ label: '核生成与滤波', language: 'javascript',
         source: '// 按公式填充 weights.data32F\ncv.filter2D(gray, response, cv.CV_32F, weights)' }],

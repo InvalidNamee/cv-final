@@ -35,7 +35,8 @@ function smallChoices(field: ParameterField) {
 }
 function range(field: ParameterField) {
   const { min, max, step, integer } = field.spec.constraints ?? {}
-  return field.spec.type === 'number' && typeof min === 'number' && typeof max === 'number'
+  return field.spec.control?.options?.mode !== 'input' && field.spec.type === 'number'
+    && typeof min === 'number' && typeof max === 'number'
     ? { min, max, step: typeof step === 'number' ? step : integer ? 1 : (max - min) / 100 } : undefined
 }
 </script>
@@ -68,6 +69,7 @@ function range(field: ParameterField) {
           :input-id="fieldId(field)" :spec="field.spec" :model-value="read(field)"
           @update:model-value="$emit('change', field, $event)" />
       </template>
+      <p v-if="field.spec.description" class="small muted field-desc">{{ field.spec.description }}</p>
     </div>
     <p v-if="hint && (fields.length || invalid)" class="small" :class="invalid ? 'invalid' : 'muted'">{{ hint }}</p>
   </div>
@@ -78,6 +80,7 @@ function range(field: ParameterField) {
 .field { gap: 0.3rem; }
 .field-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-width: 0; }
 .field-label { min-width: 0; line-height: 1.3; }
+.field-desc { margin: 0; line-height: 1.45; font-size: 0.78rem; }
 .field, .operation-title { border-inline-start: 3px solid var(--operation-color, transparent); padding-inline-start: var(--space-2); }
 .field :deep(.p-slider) { margin: 2px 6px 4px; --p-slider-range-background: var(--operation-color); }
 .field :deep(.p-selectbutton) { display: flex; flex-wrap: wrap; gap: 0.2rem; }

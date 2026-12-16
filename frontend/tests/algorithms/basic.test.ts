@@ -1,12 +1,11 @@
 import { expect, test } from 'vitest'
-import { basicExperiments } from '../../src/algorithms/basicExperiments'
+import { basicExperiments } from '../../src/algorithms/basic'
 import { pipelineRegistry } from '../../src/app/pipelineRegistry'
 
 test.each(basicExperiments.map(algorithm => [algorithm.id]))('%s 定义可解析', id => {
   const plan = pipelineRegistry.resolve(id, 'opencv-wasm')
   expect(plan.algorithm.id).toBe(id)
   expect(plan.sequence.length).toBeGreaterThan(0)
-  expect(plan.steps.length).toBeGreaterThan(0)
 })
 
 test('基础分类覆盖新的基础实验和共享经典实验', () => {

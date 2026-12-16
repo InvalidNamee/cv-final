@@ -1,8 +1,11 @@
 /** @vitest-environment node */
 import { createRequire } from 'node:module'
+import { computed, ref } from 'vue'
 import type { Mat } from '@techstark/opencv-js'
 import { beforeAll, expect, test, vi } from 'vitest'
 import { pipelineRegistry } from '../../src/app/pipelineRegistry'
+import { projectPipeline } from '../../src/core/pipeline/projection'
+import { useSelectionStore } from '../../src/stores/selection-store'
 import { createDataStore } from '../../src/core/data/store'
 import { createRunManager } from '../../src/core/execution/runManager'
 import { createParameterStore, restoreParameterStore } from '../../src/core/parameters/parameter-store'
@@ -37,7 +40,7 @@ function pipeline(id: string, input: Mat) {
   const manager = createRunManager(pipelineRegistry, store, openCvExecutor.id, () => {})
   const parameters = createParameterStore(plan)
   return {
-    plan, parameters,
+    plan, parameters, store,
     async run() {
       const run = await manager.start(plan, source, parameters.snapshot())
       expect(run.status, run.error).toBe('succeeded')
@@ -129,6 +132,19 @@ test.each(['gabor-enhancement', 'gabor-bank'])('%s 每个方向的边界证据�
       }
     }
     expect(checked).toBe(id === 'gabor-bank' ? 4 : 1)
+    if (id === 'gabor-bank') {
+      const selection = useSelectionStore({
+        plan: app.plan, projection: projectPipeline(app.plan), fields: app.parameters.fields,
+        store: app.store, source: ref(), refs: computed(() => ({})), readValues: () => ({}),
+      })
+      expect(selection.collapsedStages.value.size).toBe(3)
+      const energy = Array.from(result.data('energy').values)
+      selection.expandAllStages()
+      expect(selection.collapsedStages.value.size).toBe(0)
+      expect(Array.from(result.data('energy').values)).toEqual(energy)
+      expect(Array.from((await app.run()).data('energy').values)).toEqual(energy)
+      selection.dispose()
+    }
   } finally { app.close(); input.delete(); rgbaInput.delete() }
 })
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { canny } from '../../src/algorithms/edge-detection/canny'
+import { canny } from '../../src/algorithms/basic/canny'
 import { openCvOperations, edgeThresholds } from '../../src/operations/opencv/definitions'
 import { createParameterStore } from '../../src/core/parameters/parameter-store'
 import { testCannyRegistry, imageSample } from '../fixtures/canny'

@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { expect, test } from 'vitest'
-import { artifactNode, artifactView } from '../../src/algorithms/classicImage'
+import { artifactNode, artifactView } from '../../src/algorithms/shared/classicImage'
 import { pipelineRegistry } from '../../src/app/pipelineRegistry'
 import { createDataStore } from '../../src/core/data/store'
 import type { DataSchema } from '../../src/core/schema/data'

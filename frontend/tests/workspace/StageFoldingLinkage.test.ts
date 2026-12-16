@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import { computed, nextTick } from 'vue'
 import { expect, test, vi } from 'vitest'
-import { canny } from '../../src/algorithms/edge-detection/canny'
+import { canny } from '../../src/algorithms/basic/canny'
 import { pipelineRegistry } from '../../src/app/pipelineRegistry'
 import { createDataStore } from '../../src/core/data/store'
 import { createParameterStore } from '../../src/core/parameters/parameter-store'
@@ -57,7 +57,7 @@ test('GlobalControls 选中折叠模块时同时高亮所有关联参数组且�
   const plan = pipelineRegistry.resolve('gabor-bank', OPENCV_ENVIRONMENT.id)
   const projection = projectPipeline(plan)
   const paramStore = createParameterStore(plan)
-  const stage = projection.stages[0]
+  const stage = projection.stages[1]
 
   const wrapper = mount(GlobalControls, {
     props: {
@@ -76,9 +76,7 @@ test('GlobalControls 选中折叠模块时同时高亮所有关联参数组且�
 
   try {
     const kernelGroups = [0, 1, 2, 3].map(i => wrapper.get(`.parameter-group[data-operation="gabor-kernel-${i}"]`))
-    for (const group of kernelGroups) {
-      expect(group.classes()).toContain('is-active')
-    }
+    expect(kernelGroups.map(group => group.classes().includes('is-active'))).toEqual([false, true, false, false])
     // 非选中的全局与下游参数组仍然完整保留，不隐藏任何参数
     expect(wrapper.findAll('.parameter-group').length).toBeGreaterThanOrEqual(4)
   } finally {
@@ -112,9 +110,9 @@ test('折叠模块内单步运行时保持折叠并递增 m/n 进度，点击详
     await flushPromises()
 
     // 收起 preprocess（2 步：to-gray, smooth-image）
+    await vi.waitFor(() => expect(wrapper.find('[data-stage-collapse="preprocess"]').exists()).toBe(true))
     await wrapper.get('[data-stage-collapse="preprocess"]').trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-stage-id="preprocess"]').exists()).toBe(true)
+    await vi.waitFor(() => expect(wrapper.find('[data-stage-id="preprocess"]').exists()).toBe(true))
 
     // 单步运行第一步 to-gray：应保持 preprocess 折叠，进度更新为 1/2，详情显示模块摘要
     const stepBtn = wrapper.findAll('button').find(b => b.text() === '单步运行')!
@@ -129,10 +127,9 @@ test('折叠模块内单步运行时保持折叠并递增 m/n 进度，点击详
 
     // 在模块摘要中点击第 2 步 smooth-image：展开模块并定位到 smooth-image
     await wrapper.get('[data-stage-summary="preprocess"] [data-stage-step="smooth-image"]').trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-stage-id="preprocess"]').exists()).toBe(false)
+    await vi.waitFor(() => expect(wrapper.find('[data-stage-id="preprocess"]').exists()).toBe(false))
     expect(wrapper.find('[data-stage-box="preprocess"]').exists()).toBe(true)
-    expect(wrapper.get('[data-node="smooth-image"]').attributes('aria-pressed')).toBe('true')
+    await vi.waitFor(() => expect(wrapper.get('[data-node="smooth-image"]').attributes('aria-pressed')).toBe('true'))
   } finally {
     wrapper.unmount()
     createUrl.mockRestore()

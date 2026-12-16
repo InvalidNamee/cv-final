@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module'
 import type { Mat } from '@techstark/opencv-js'
 import { beforeAll, expect, test, vi } from 'vitest'
-import { featureExperiments } from '../../src/algorithms/featureExperiments'
+import { featureExperiments } from '../../src/algorithms/features'
 import { pipelineRegistry } from '../../src/app/pipelineRegistry'
 import { createDataStore } from '../../src/core/data/store'
 import { createRunManager } from '../../src/core/execution/runManager'
@@ -39,7 +39,7 @@ async function execute(id: string, input: Mat) {
   return { plan, run, close() { manager.clear(); store.release(owner) } }
 }
 
-test.each(featureExperiments.map(algorithm => [algorithm.id]))('%s 使用实际 OpenCV 完成运行', async id => {
+test.each(featureExperiments.filter(algorithm => !algorithm.executorId).map(algorithm => [algorithm.id]))('%s 使用实际 OpenCV 完成运行', async id => {
   const size = 64
   const input = new cv.Mat(size, size, cv.CV_8UC1)
   for (let i = 0; i < input.data.length; i++) input.data[i] = (i * 97 + (i * i * 13) % 251) % 256

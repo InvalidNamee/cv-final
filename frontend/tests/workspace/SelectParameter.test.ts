@@ -26,5 +26,5 @@ test('select 参数控件列出全部选项并回传实际选择', async () => {
   expect(select.props('modelValue')).toBe('Sobel')
   select.vm.$emit('update:modelValue', 'Kirsch')
   expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['Kirsch'])
-  expect(pipelineRegistrations.controls?.map(control => control.id)).toEqual(['number', 'select'])
+  expect(pipelineRegistrations.controls?.map(control => control.id)).toEqual(['boolean', 'number', 'select'])
 })

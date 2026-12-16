@@ -10,10 +10,16 @@ export interface ToolbarState {
 </script>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch, watchEffect } from 'vue'
 import Dialog from 'primevue/dialog'
 import Drawer from 'primevue/drawer'
 import Message from 'primevue/message'
+import type { GradCam } from '../api/classification'
+import type { ClassificationPredictions } from '../operations/backend/classification'
+import { PYTHON_BACKEND } from '../executors/backend/spec'
+import { backendArtifactCodec } from '../executors/backend/persistence'
+import { classificationActions } from '../renderers/classification/context'
+import { categorySamples } from '../samples/definitions/samples'
 import { createDataStore } from '../core/data/store'
 import type { RunInput } from '../core/execution/contracts'
 import { projectPipeline } from '../core/pipeline/projection'
@@ -52,6 +58,10 @@ const initialRestorePending = ref(!!props.expectSample)
 const store = props.dataStore ?? createDataStore()
 const { plan, definitionError } = resolvePipelineSession(props.registry, props.algorithmId, props.executorId, props.version)
 const algorithm = plan?.algorithm
+const executorId = algorithm?.executorId ?? props.executorId
+const artifactCodec = executorId === PYTHON_BACKEND.id ? backendArtifactCodec : props.artifactCodec
+const referenceCam = shallowRef<GradCam>()
+const demoSampleIds = props.registry.categories.get(props.categoryId ?? '')?.demoSampleIds
 const presentation = algorithm?.presentation
 const projection = plan ? projectPipeline(plan) : undefined
 
@@ -60,8 +70,14 @@ let selection!: ReturnType<typeof useSelectionStore>
 
 const samples = useSampleStore({
   algorithm, categoryId: props.categoryId, registry: props.registry, store, database: props.database,
-  onBeforeChange: () => { runs.cancelPendingUpdate(); runs.clearRun() },
-  onApplied: ({ input, restoredArtifacts, signal }) => {
+  loadDemos: props.loadDemos,
+  onBeforeChange: () => {
+    referenceCam.value = undefined
+    runs.cancelPendingUpdate()
+    runs.clearRun()
+  },
+  onApplied: ({ input, restoredArtifacts, signal, preserveParameters }) => {
+    if (preserveParameters) return
     runs.resetParametersForSample()
     if (restoredArtifacts && signal) {
       void runs.recoverPipeline(input, restoredArtifacts, signal).catch(() => {
@@ -77,8 +93,8 @@ watch(samples.source, value => {
 }, { immediate: true })
 
 runs = useRunStore({
-  algorithmId: props.algorithmId, version: props.version, categoryId: props.categoryId, executorId: props.executorId,
-  registry: props.registry, store, database: props.database, artifactCodec: props.artifactCodec, plan, definitionError,
+  algorithmId: props.algorithmId, version: props.version, categoryId: props.categoryId, executorId,
+  registry: props.registry, store, database: props.database, artifactCodec, plan, definitionError,
 }, {
   source: samples.source, boundRefs: samples.boundRefs, sampleIssues: samples.sampleIssues,
   restoringMedia: samples.restoringMedia, getSelectionRevision: samples.getSelectionRevision,
@@ -98,6 +114,35 @@ selection = useSelectionStore({
   readValues: runs.readValues, onSelectOperation: operationId => runs.setStepCursor(operationId),
 })
 
+const demoSamples = computed(() => {
+  const remote = samples.demoCatalog.value?.samples
+  return remote && [...remote, ...categorySamples(props.categoryId, demoSampleIds).filter(sample => sample.type === 'video')]
+})
+
+const targetField = runs.fields.find(field => field.spec.id === 'targetClassIndex')
+if (targetField) {
+  provide(classificationActions, {
+    referenceCam,
+    selectTarget(index) {
+      if (runs.running.value || runs.readParameter(targetField) === index) return
+      const ref = runs.refs.value['predictions']
+      const pred = ref ? store.read(ref).value as ClassificationPredictions | undefined : undefined
+      const current = pred?.gradCam
+      if (current && 'overlayBase64' in current && !referenceCam.value && runs.readParameter(targetField) === -1) {
+        referenceCam.value = current
+      }
+      runs.changeParameter(targetField, index)
+      selection.selectNode('predictions')
+      void runs.run()
+    },
+  })
+}
+
+function changeParameter(...args: Parameters<typeof runs.changeParameter>) {
+  if (args[0] !== targetField) referenceCam.value = undefined
+  runs.changeParameter(...args)
+}
+
 const error = computed(() => runs.definitionError || samples.restoreIssue.value || samples.sampleIssue.value || runs.currentRun.value?.error)
 
 const nextStepLabel = computed(() => {
@@ -105,16 +150,23 @@ const nextStepLabel = computed(() => {
   return id ? projection?.graph.find(op => op.id === id)?.label : undefined
 })
 
+const actualExecutorLabel = computed(() => {
+  const run = runs.currentRun.value
+  const label = run?.executorLabel ?? runs.executor?.label
+  const device = Object.values(run?.dataInstances ?? {}).find(artifact => artifact.metadata.backend)?.metadata.backend
+  return typeof device === 'string' ? label + ' · ' + device.toUpperCase() : label
+})
+
 watchEffect(() => {
   const ready = runs.ready.value
-    || (initialRestorePending.value && !!plan && !runs.running.value && !runs.parameterIssue.value)
+    || (executorId !== PYTHON_BACKEND.id && initialRestorePending.value && !!plan && !runs.running.value && !runs.parameterIssue.value)
   emit('toolbar-state', {
     running: runs.running.value,
     ready,
     hasNextStep: runs.nextSteps.value.length > 0,
     nextStepLabel: nextStepLabel.value,
     hasParameters: runs.hasParameters,
-    executorLabel: runs.currentRun.value?.executorLabel ?? runs.executor?.label,
+    executorLabel: actualExecutorLabel.value,
   })
 })
 
@@ -128,12 +180,21 @@ const statusBadge = computed(() => {
   return { label: '请选择图像或选取视频帧', tone: 'idle' }
 })
 
+const finalOutput = computed(() => {
+  const run = runs.result.value
+  const outputId = algorithm?.pipeline.outputNodeIds[0]
+  const ref = outputId && run?.dataInstances[outputId]?.dataRef
+  return ref ? store.read(ref).value : undefined
+})
+
 defineExpose({
+  currentRun: runs.currentRun,
+  finalOutput,
   openMedia: () => { mediaOpen.value = true },
   openCache: () => { cacheOpen.value = true },
   runAll: () => runs.run(),
   runStep: () => runs.run(runs.nextSteps.value[0]),
-  resetParameters: () => runs.resetParameters(),
+  resetParameters: () => { referenceCam.value = undefined; runs.resetParameters() },
 })
 
 onMounted(() => {
@@ -151,11 +212,11 @@ onBeforeUnmount(() => { selection.dispose(); runs.dispose(); samples.dispose() }
     <CacheManagement v-if="database && cacheOpen" :database="database" :algorithms="cacheAlgorithms" />
   </Dialog>
   <MediaPickerDialog v-model:visible="mediaOpen" :category-id="categoryId"
-    :demo-sample-ids="registry.categories.get(categoryId ?? '')?.demoSampleIds"
+    :demo-sample-ids="demoSampleIds" :demo-samples="demoSamples" :demo-pairs="samples.demoCatalog.value?.pairs"
     :preferred-sample-ids="algorithm?.defaultSampleIds" :media-inputs="samples.mediaInputs" :source="samples.source.value"
     :media-reset="samples.mediaReset.value" :database="database"
     :refresh-key="runs.stateRevision.value + samples.savedSamples.value.length" :compatible="samples.sampleCompatibility"
-    @after-hide="emit('focus-sample')" @select="samples.selectMedia" @choose="samples.restoreMedia" />
+    @after-hide="emit('focus-sample')" @select="samples.selectMedia" @choose="samples.restoreMedia" @choose-pair="samples.selectDemo" />
   <div class="output">
     <div class="output-header">
       <h1 class="page-title">{{ algorithm?.name ?? '实验工作区' }}</h1>
@@ -189,7 +250,7 @@ onBeforeUnmount(() => { selection.dispose(); runs.dispose(); samples.dispose() }
     <div class="status-line" aria-live="polite">
       <span class="status-tag" :class="'status-tag--' + statusBadge.tone">{{ statusBadge.label }}</span>
       <span v-if="runs.restored.value" class="status-tag status-tag--restored-sub">{{ RUN_STATUS_LABELS[runs.currentRun.value?.status ?? runs.restored.value.status] }}</span>
-      <span v-if="samples.source.value" class="sample-tag">{{ samples.selections.values().next().value?.label ?? samples.source.value.sample.name }}</span>
+      <span v-if="samples.source.value" class="sample-tag">{{ samples.source.value.sample.name }}</span>
     </div>
     <StepDetailPanel :projection="projection" :selected-data="selection.selectedData.value"
       :selected-step="selection.selectedStep.value"
@@ -207,15 +268,15 @@ onBeforeUnmount(() => { selection.dispose(); runs.dispose(); samples.dispose() }
     :selected-operation-id="selection.selectedOperation.value?.id"
     :selected-operation-ids="selection.selectedOperationIds.value"
     :hint="presentation?.parameterHint ?? runs.parameterIssue.value" :invalid="!!runs.parameterIssue.value"
-    @update:open="emit('update:inspectorOpen', $event)" @change="runs.changeParameter" />
-  <Drawer v-if="narrow" :visible="drawer === 'inspector'" header="全局控件" position="right"
+    @update:open="emit('update:inspectorOpen', $event)" @change="changeParameter" />
+  <Drawer v-if="narrow" :visible="drawer === 'inspector'" header="全局控件" :pt="{ root: { 'aria-label': '全局控件' } }" position="right"
     @update:visible="visible => { if (!visible && drawer === 'inspector') emit('update:drawer', undefined) }">
     <GlobalControls :algorithm="algorithm" :projection="projection" :fields="runs.fields" :revision="runs.revision.value"
       :read="runs.readParameter" :field-id="runs.fieldId" :registry="registry" :store="store" :refs="runs.refs.value"
       :selected-operation-id="selection.selectedOperation.value?.id"
       :selected-operation-ids="selection.selectedOperationIds.value"
       :hint="presentation?.parameterHint ?? runs.parameterIssue.value" :invalid="!!runs.parameterIssue.value"
-      @change="runs.changeParameter" />
+      @change="changeParameter" />
   </Drawer>
 </template>
 

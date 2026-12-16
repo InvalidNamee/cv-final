@@ -1,6 +1,6 @@
-import type { Algorithm, DataNode, Stage } from '../core/schema/pipeline'
+import type { Algorithm, DataNode, Stage } from '../../core/schema/pipeline'
 import { artifactView as view, classicImageContract, imageNode, input as wireIn, output as wireOut } from './classicImage'
-import { gray as graySchema, rgba } from '../operations/opencv/schemas'
+import { gray as graySchema, rgba } from '../../operations/opencv/schemas'
 
 export interface StepDefinition {
   id: string
@@ -8,6 +8,7 @@ export interface StepDefinition {
   label: string
   inputs?: Readonly<Record<string, string>>
   outputs: Readonly<Record<string, DataNode>>
+  editableParameters?: readonly string[]
   parameterOverrides?: Readonly<Record<string, unknown>>
 }
 
@@ -73,7 +74,7 @@ export function buildAlgorithm(config: {
     presentation: config.presentation, pipeline: {
       id: config.id + '-pipeline', inputNodeIds: ['original'], outputNodeIds: [config.output],
       dataNodes, operationNodes: config.steps.map(step => ({
-        id: step.id, operationId: step.operationId, parameterOverrides: step.parameterOverrides,
+        id: step.id, operationId: step.operationId, parameterOverrides: step.parameterOverrides, editableParameters: step.editableParameters,
       })), edges, stages,
     },
   }

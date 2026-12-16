@@ -4,7 +4,7 @@ import { nextTick } from 'vue'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, test, vi } from 'vitest'
-import { canny } from '../../src/algorithms/edge-detection/canny'
+import { canny } from '../../src/algorithms/basic/canny'
 import { pipelineRegistry } from '../../src/app/pipelineRegistry'
 import { OPENCV_ENVIRONMENT } from '../../src/executors/opencv/spec'
 import MediaInput from '../../src/samples/ui/MediaInput.vue'
@@ -58,6 +58,7 @@ test('selecting an operation highlights its parameter group and scrolls it into 
     scrollSpy.mockClear()
 
     // Select a parameterless operation ("灰度化" -> to-gray)
+    await vi.waitFor(() => expect(wrapper.find('.pipeline button[data-node="to-gray"]').exists()).toBe(true))
     await wrapper.get('.pipeline button[data-node="to-gray"]').trigger('click')
     await nextTick()
     const scrolledParamsAfterGray = scrollSpy.mock.instances.filter(el => (el as HTMLElement).tagName === 'SECTION' && (el as HTMLElement).hasAttribute?.('data-operation'))
@@ -112,8 +113,10 @@ test('stepping forward scrolls the newly selected node in PipelineGraph and runn
     await flushPromises()
     await nextTick()
 
-    const scrolledNodes = scrollSpy.mock.instances.filter(el => (el as HTMLElement).getAttribute?.('data-node') === 'to-gray')
-    expect(scrolledNodes.length).toBeGreaterThanOrEqual(1)
+    await vi.waitFor(() => {
+      const scrolledNodes = scrollSpy.mock.instances.filter(el => (el as HTMLElement).getAttribute?.('data-node') === 'to-gray')
+      expect(scrolledNodes.length).toBeGreaterThanOrEqual(1)
+    })
 
     const graphSfc = readFileSync(resolve(process.cwd(), 'src/workspace/pipeline/PipelineGraph.vue'), 'utf8')
     expect(graphSfc).toContain('@keyframes op-pulse')

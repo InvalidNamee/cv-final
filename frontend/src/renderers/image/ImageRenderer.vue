@@ -42,14 +42,24 @@ function imageFailed(event: Event) {
 }
 const url = ref<string>()
 const error = ref('')
+const skipped = ref('')
 watch([() => props.bindings.image, () => props.config], ([source, config], _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
   url.value = undefined
   dimensions.value = undefined
   error.value = ''
+  skipped.value = ''
   const options = config.options
   if (!source) return
+  const raw = props.store.read(source).value
+  if (raw && typeof raw === 'object' && 'skipped' in raw && (raw as { skipped?: boolean }).skipped) {
+    skipped.value = '已跳过'
+    return
+  }
+  if (typeof options?.pngField === 'string' && (!raw || typeof raw !== 'object' || typeof (raw as Record<string, unknown>)[options.pngField] !== 'string')) {
+    return
+  }
   const variant = config.rendererId + ':' + JSON.stringify(options ?? {})
   void Promise.resolve().then(() => {
     if (current) return props.store.preview(source, variant, data => renderImagePreview(data, options))
@@ -66,7 +76,7 @@ watch([() => props.bindings.image, () => props.config], ([source, config], _, on
     <figcaption v-if="!compact">{{ label }} <small v-if="url && provenance" class="muted">{{ provenance }}</small></figcaption>
     <div class="preview-image">
       <img v-if="url" :src="url" :alt="label" @load="imageLoaded" @error="imageFailed" @click="selectPixel" />
-      <span v-else class="muted small">{{ error || empty || '运行后查看' }}</span>
+      <span v-else class="muted small">{{ error || skipped || empty || '运行后查看' }}</span>
       <svg v-if="!compact && dimensions?.width && dimensions.height && selection.pixel"
         class="pixel-marker" :viewBox="'0 0 ' + dimensions.width + ' ' + dimensions.height" aria-hidden="true">
         <rect :x="selection.pixel.x - Math.floor((selection.window ?? 1) / 2)"

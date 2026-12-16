@@ -1,6 +1,6 @@
 import type { Component } from 'vue'
 import { vi } from 'vitest'
-import { canny } from '../../src/algorithms/edge-detection/canny'
+import { canny } from '../../src/algorithms/basic/canny'
 import { pipelineRegistrations } from '../../src/app/pipelineRegistry'
 import type { OperationImplementation } from '../../src/core/execution/contracts'
 import { createPipelineRegistry } from '../../src/core/registry/registry'

@@ -28,9 +28,17 @@ const activeOperationIds = computed(() => {
   if (props.selectedOperationIds?.length) return new Set(props.selectedOperationIds)
   return props.selectedOperationId ? new Set([props.selectedOperationId]) : new Set<string>()
 })
-const globals = computed(() => props.fields.filter(field => !field.operationId))
+function visible(field: ParameterField) {
+  void props.revision
+  const rule = field.spec.visibleWhen
+  if (!rule) return true
+  const reference = props.fields.find(item => item.spec.id === rule.parameterId)
+  return !reference || props.read(reference) === rule.equals
+}
+const visibleFields = computed(() => props.fields.filter(visible))
+const globals = computed(() => visibleFields.value.filter(field => !field.operationId))
 const groups = computed(() => (props.projection?.graph ?? []).map(operation => ({
-  operation, fields: props.fields.filter(field => field.operationId === operation.id),
+  operation, fields: visibleFields.value.filter(field => field.operationId === operation.id),
 })).filter(group => group.fields.length))
 const sharedTargets = computed(() => Object.entries(props.algorithm?.parameterBindings ?? {}).flatMap(([id, targets]) => {
   if (targets.length < 2) return []
@@ -55,8 +63,8 @@ const sharedTargets = computed(() => Object.entries(props.algorithm?.parameterBi
       <OperationInspector :operation="group.operation" :fields="group.fields" :read="read" :field-id="fieldId" :values="{ revision }"
         :registry="registry" :store="store" :refs="refs" @change="(field, value) => $emit('change', field, value)" />
     </section>
-    <p v-if="!fields.length" class="small muted">本实验使用固定设置。</p>
-    <p v-if="hint && (fields.length || invalid)" class="small" :class="invalid ? 'invalid' : 'muted'">{{ hint }}</p>
+    <p v-if="!visibleFields.length" class="small muted">本实验使用固定设置。</p>
+    <p v-if="hint && (visibleFields.length || invalid)" class="small" :class="invalid ? 'invalid' : 'muted'">{{ hint }}</p>
   </div>
 </template>
 

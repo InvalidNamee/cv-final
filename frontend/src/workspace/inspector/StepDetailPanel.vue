@@ -78,12 +78,15 @@ function opLabel(opId: string) {
       <StepExplanation :step="selectedStep" :values="values" :registry="registry" :store="store" :refs="refs" />
     </template>
 
-    <div v-if="detailNodes.length" class="detail-images">
-      <div v-for="entry in detailNodes" :key="entry.port + ':' + entry.data.id">
-        <p class="small muted">{{ entry.port }}</p>
-        <PipelineDataView :node="entry.data" :registry="registry" :store="store" :refs="refs" show-provenance
-          :parameter-values="values"
-          :empty="projection?.producers[entry.data.id] ? '待运行 · ' + projection?.graph.find(op => op.id === projection?.producers[entry.data.id])?.label : undefined" />
+    <div v-if="detailNodes.length" class="visual-section" aria-label="可视化">
+      <h3 v-if="!selectedStage" class="wb-detail-heading">可视化</h3>
+      <div class="detail-images">
+        <div v-for="entry in detailNodes" :key="entry.port + ':' + entry.data.id" class="detail-entry">
+          <p class="small muted detail-port-label">{{ entry.port }}</p>
+          <PipelineDataView :node="entry.data" :registry="registry" :store="store" :refs="refs" show-provenance
+            :parameter-values="values"
+            :empty="projection?.producers[entry.data.id] ? '待运行 · ' + projection?.graph.find(op => op.id === projection?.producers[entry.data.id])?.label : undefined" />
+        </div>
       </div>
     </div>
   </section>
@@ -91,8 +94,11 @@ function opLabel(opId: string) {
 
 <style scoped>
 .step-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-3); min-width: 0; }
+.visual-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
 .detail-images { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); align-items: start; min-width: 0; --preview-height: clamp(100px, 24dvh, 240px); }
 .detail-images > div { min-width: 0; }
+.detail-entry { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+.detail-port-label { margin: 0; }
 .stage-summary { display: grid; gap: var(--space-2); }
 .stage-summary-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .stage-summary-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }

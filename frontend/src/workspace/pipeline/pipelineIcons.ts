@@ -46,6 +46,10 @@ export function pipelineIcon(node: DataNode): PipelineIcon {
   if (override) return override as PipelineIcon
   if (type === 'kernel' || layout === 'weights' || layout === 'signed-response') return 'conv'
   if (type === 'series' && ['frequency', 'bow-histogram'].includes(layout)) return 'hist'
+  if (type === 'classification-traditional-hist') return 'hist'
+  if (type === 'classification-predictions' || type === 'classification-traditional-decision') return 'curve'
+  if (type === 'classification-global-feature' || type === 'matching-summary' || type === 'classification-preprocess') return 'grid'
+  if (type === 'classification-feature-map' || type === 'classification-gradcam') return 'image'
   if (type === 'series' && /cumulative|ratio|lookup|scaled|mapping/.test(layout)) return 'curve'
   if (type === 'keypoints') return 'points'
   if (type === 'labels' || /label|assign|components/.test(layout)) return 'labels'
@@ -56,15 +60,15 @@ export function pipelineIcon(node: DataNode): PipelineIcon {
 
 export function operationIcon(id: string, stage = '', label = ''): OperationIcon {
   const text = `${id} ${stage} ${label}`.toLowerCase()
-  if (/concat|fusion|merge|拼接|融合/.test(text)) return 'fusion'
-  if (/gabor|texture|energy|纹理/.test(text)) return 'texture'
-  if (/harris|fast|orb|corner|keypoint|descriptor|角点|特征点|描述子/.test(text)) return 'corner'
-  if (/threshold|suppress|hysteresis|binary|nms|canny|滞后|阈值|抑制/.test(text)) return 'threshold'
-  if (/sobel|grad|deriv|log|dog|laplac|conv|kernel|梯度|导数|卷积/.test(text)) return 'gradient'
-  if (/hist|equal|vocab|kmeans|cluster|assign|component|直方图|聚类|连通|词袋/.test(text)) return 'histogram'
+  if (/concat|fusion|merge|blend|拼接|融合|合并/.test(text)) return 'fusion'
+  if (/gabor|texture|energy|lbp|gradcam|cam|纹理|归因/.test(text)) return 'texture'
+  if (/harris|fast|orb|sift|corner|keypoint|descriptor|match|ransac|角点|特征点|描述子|关键点|匹配|单应/.test(text)) return 'corner'
+  if (/threshold|suppress|hysteresis|binary|nms|canny|tree|classify|head|decision|滞后|阈值|抑制|决策|分类/.test(text)) return 'threshold'
+  if (/sobel|grad|deriv|log|dog|laplac|conv|kernel|hog|stage|backbone|block|inception|encoder|梯度|导数|卷积|阶段|编码/.test(text)) return 'gradient'
+  if (/hist|equal|vocab|kmeans|cluster|assign|component|bow|hsv|pool|直方图|聚类|连通|词袋|汇聚|池化/.test(text)) return 'histogram'
   if (/blur|gauss|median|smooth|integral|滤波|平滑|积分/.test(text)) return 'blur'
-  if (/normal|contrast|gamma|gain|stretch|归一|对比度/.test(text)) return 'normalize'
+  if (/normal|contrast|gamma|gain|stretch|preprocess|resize|crop|归一|对比度|缩放|裁剪|预处理/.test(text)) return 'normalize'
   if (/gray|color|rgb|hsv|lab|channel|灰度|颜色|通道/.test(text)) return 'gray'
-  if (/resize|geom|crop|几何/.test(text)) return 'geometry'
+  if (/resize|geom|crop|warp|stitch|透视|几何/.test(text)) return 'geometry'
   return 'op'
 }

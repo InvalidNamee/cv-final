@@ -11,10 +11,10 @@ export interface MediaSelection {
   metadata?: Readonly<Record<string, unknown>>
 }
 
-const props = defineProps<{ playerTarget?: string; categoryId?: string; demoSampleIds?: readonly string[]; preferredSampleIds?: readonly string[]; selectedLabel?: string; selectionReset?: number; retainSelection?: boolean }>()
+const props = defineProps<{ playerTarget?: string; categoryId?: string; demoSampleIds?: readonly string[]; demoSamples?: readonly Sample[]; preferredSampleIds?: readonly string[]; selectedLabel?: string; selectionReset?: number; retainSelection?: boolean }>()
 const samples = computed(() => {
   const preferred = new Set(props.preferredSampleIds)
-  const available = categorySamples(props.categoryId, props.demoSampleIds)
+  const available = props.demoSamples ?? categorySamples(props.categoryId, props.demoSampleIds)
   return [...available.filter(sample => preferred.has(sample.id)), ...available.filter(sample => !preferred.has(sample.id))]
 })
 const emit = defineEmits<{ select: [selection: MediaSelection | null] }>()
@@ -168,7 +168,7 @@ onBeforeUnmount(() => {
       <img :src="preview" :alt="currentName" />
       <p class="small">{{ currentName }}</p>
     </div>
-    <div class="sample-row">
+    <div v-if="samples.length || !demoSampleIds" class="sample-row">
       <h2 class="section-title">示例</h2>
       <div class="samples">
         <button v-for="sample in samples" :key="sample.url" type="button" class="sample-card"

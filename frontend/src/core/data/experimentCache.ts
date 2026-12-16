@@ -40,12 +40,16 @@ export async function writeExperiment(database: ExperimentDatabase, id: string, 
 
 interface CacheEvent { ids: readonly string[]; database: string }
 const subscribers = new Set<(event: CacheEvent) => void>()
+const anySubscribers = new Set<(ids: readonly string[]) => void>()
 let channel: BroadcastChannel | undefined
 function notifications() {
   if (!channel && typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel('cv-experiment-cache')
     channel.onmessage = ({ data }) => {
-      if (Array.isArray(data?.ids)) for (const listener of subscribers) listener(data)
+      if (Array.isArray(data?.ids)) {
+        for (const listener of subscribers) listener(data)
+        for (const listener of anySubscribers) listener(data.ids)
+      }
     }
   }
 }
@@ -54,6 +58,10 @@ export function onCacheCleared(database: ExperimentDatabase, listener: (event: C
   subscribers.add(local)
   notifications()
   return () => { subscribers.delete(local) }
+}
+export function onAnyCacheCleared(listener: (ids: readonly string[]) => void) {
+  anySubscribers.add(listener)
+  return () => { anySubscribers.delete(listener) }
 }
 
 function references(value: unknown, result: Set<string>, seen = new Set<object>()) {
@@ -96,6 +104,7 @@ export async function clearExperimentCaches(database: ExperimentDatabase, ids: r
   })
   const event = { ids: selected, database: database.name }
   for (const listener of subscribers) listener(event)
+  for (const listener of anySubscribers) listener(selected)
   notifications()
   channel?.postMessage(event)
 }

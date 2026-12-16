@@ -48,7 +48,8 @@ export interface RunSessionContext {
 
 export function resolvePipelineSession(registry: RuntimeRegistry, algorithmId: string, executorId: string, version?: string) {
   try {
-    const plan = registry.resolve(algorithmId, executorId, version)
+    const selectedExecutorId = registry.algorithm(algorithmId, version)?.executorId ?? executorId
+    const plan = registry.resolve(algorithmId, selectedExecutorId, version)
     return { plan, definitionError: '' }
   } catch (cause) {
     return { plan: undefined, definitionError: cause instanceof Error ? cause.message : '无法读取流程定义' }
