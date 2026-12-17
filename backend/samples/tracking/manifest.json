@@ -1,0 +1,20 @@
+[
+  {
+    "filename": "single_face_real.mp4",
+    "title": "单人实拍转头",
+    "description": "真实单人正面与左右转头实拍视频（检验 YuNet/Haar 偏转鲁棒性与 ID 维持）",
+    "source": "https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female.mp4",
+    "author": "Intel IoT DevKit",
+    "license": "CC-BY-4.0",
+    "durationSec": 10.0
+  },
+  {
+    "filename": "multi_face_real.mp4",
+    "title": "多人实拍互动",
+    "description": "真实双人同框与转头实拍视频（检验多人脸多目标关联与短时遮挡延续）",
+    "source": "https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4",
+    "author": "Intel IoT DevKit",
+    "license": "CC-BY-4.0",
+    "durationSec": 9.5
+  }
+]
