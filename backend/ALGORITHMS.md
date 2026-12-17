@@ -123,6 +123,21 @@ YOLOv8n 的层号固定，读取权重后核对 `Conv/C2f/SPPF/Detect` 类型；
 
 深度权重在 `CV_MODEL_DIR`（默认 `backend/models/`）下校验 SHA-256 后离线加载。设备按 CUDA → MPS → CPU 选择，可识别的算子不支持或显存错误会记录原因并换下一设备；传统方法始终在 CPU 上执行。缺少依赖或权重返回 503，参数与媒体错误返回 400/413，其他处理错误返回 500。
 
-### ViT 残差来源与阶段
+### ViT残差来源与阶段
 
 16×16 图块卷积产生 196 个向量，拼入 CLS 并叠加位置编码后才进入第一个编码块。每块将注意力输出和块输入相加得到中间残差。第二次归一化仅送往 MLP，第二条捷径保留中间残差。两路相加后送入下一块，末端归一化后取 CLS 分类。输入摘要与分类共用一次前向，预览只排列 196 个空间位置。
+
+## 实时人脸检测与多目标追踪
+
+入口为 [tracking/router.py](tracking/router.py)。检测器清单与权重校验在 [registry.py](tracking/registry.py)，离线权重准备在 [prepare_models.py](tracking/prepare_models.py)，检测与 Kalman 多目标关联算法在 [mot.py](tracking/mot.py)，并发安全的会话生命周期管理在 [service.py](tracking/service.py)。
+
+### 人脸检测器
+
+- **YuNet（`cv2.FaceDetectorYN`）**：从 `CV_MODEL_DIR`（默认 `backend/models/`）加载经 SHA-256 校验的离线 ONNX 模型 `face_detection_yunet_2023mar.onnx`，同时输出人脸框 `[x, y, w, h]`、置信度以及 5 个面部关键点（右眼、左眼、鼻尖、右嘴角、左嘴角）。当启用 `bytetrack` 且 `lowScoreThreshold < scoreThreshold` 时，推理阈值下探至较低阈值以便后续双阶段筛选。
+- **Viola-Jones Haar 级联（`cv2.CascadeClassifier`）**：加载 OpenCV 内置 `haarcascade_frontalface_default.xml`（免外置权重），灰度均衡化后调用 `detectMultiScale3(..., outputRejectLevels=True)` 并将级联拒绝权重映射至分数区间供阈值过滤；仅输出边界框（`landmarks` 为 `null`）。
+
+### 多目标追踪（Kalman + ByteTrack / SORT）
+
+- **状态空间与运动模型**：每条轨迹维护独立的 8 维匀速 `cv2.KalmanFilter`，状态向量为 `[cx, cy, w, h, vx, vy, vw, vh]`，观测向量为 `[cx, cy, w, h]`；仅保留最近 60 帧中心点用于轨迹绘制。
+- **双模式关联**：通过 `scipy.optimize.linear_sum_assignment` 求解 IoU 代价矩阵的二分图最优匹配并过滤低于 `iouThreshold` 的配对。**ByteTrack** 先以 `score >= scoreThreshold` 的高分框匹配现有轨迹，再用 `[lowScoreThreshold, scoreThreshold)` 的低分框二次挽救未匹配轨迹，抑制短时遮挡或模糊带来的 ID 跳变；**SORT** 仅使用高分框做单阶段关联，便于同界面对比观察 ID 稳定性差异。
+- **跳帧推理与会话隔离**：当 `detectInterval > 1` 且已存在活跃轨迹时，非关键帧跳过检测并仅调用 Kalman `predict()` 输出预测框（`predictedOnly: true`）。`SessionStore` 为每个会话维护独立锁、600 秒 TTL 与最多 32 个并发会话上限，全部追踪推理固定运行在 CPU。

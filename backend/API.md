@@ -258,3 +258,40 @@ curl -fsS http://127.0.0.1:8000/api/segmentation \
 ### ViT-B/16 残差输入
 
 开启特征采集时，`featureMaps.detailNodes` 仍返回原有 61 个输出摘要。可选的 `featureMaps.residualInputs` 包含 `tokens`（首块输入）及 `enc1_add1` 至 `enc12_add1`（每块第二次归一化前的输入）。`sequenceShape` 为含 CLS 的 [1,197,768]，`shape` 为预览使用的 [1,768,14,14]。缺少该字段的旧记录不能用投影或 LN2 输出代替。
+
+## 本地实时人脸追踪接口
+
+### 查询检测器、追踪器与演示视频
+
+- `GET /api/tracking/models`：返回 `backend`（`"cpu"`）、`availableDevices`、`modelDir`、`detectors[]`（`yunet` / `haar`，含 `weightReady`、`supportsLandmarks`、`prepareCommand` 等）、`trackers[]`（`bytetrack` / `sort`）、`defaultParams` 与 `supportedParams`。即使 YuNet 权重缺失也返回 HTTP 200（`weightReady: false`），内置 Haar 级联始终就绪。
+- `GET /api/tracking/samples`：返回 `backend/samples/tracking/manifest.json` 中登记的本地 MP4 示例列表（`filename`、`description`、`source`、`license`、`durationSec`、`url`）。
+- `GET /api/tracking/samples/{filename}`：仅返回清单中登记的 MP4 视频文件（`video/mp4`）。
+
+### 会话管理与逐帧检测追踪
+
+- `POST /api/tracking/sessions`：接收可选 JSON 默认参数创建独立追踪会话（TTL 600 秒、最多保留 32 个并发会话），返回 `{"sessionId":"...","params":{...},"backend":"cpu"}`。
+- `POST /api/tracking/sessions/{sessionId}/frame`：接收 `multipart/form-data` 中的单帧图像 `image`（JPEG/PNG）及可选 JSON 字符串 `params`，执行（或按 `detectInterval` 跳过检测并仅用 Kalman 预测）检测与多目标追踪。
+- `POST /api/tracking/sessions/{sessionId}/reset`：清空指定会话中的 Kalman 状态与 Track ID 计数，帧索引归零（视频 `seeked` / `ended` / 切换输入源时调用）。
+- `DELETE /api/tracking/sessions/{sessionId}`：释放会话资源并返回 `{"sessionId":"...","closed":true}`。
+
+| 参数 | 范围（默认值） | 说明 |
+| --- | --- | --- |
+| `detector` | `yunet` / `haar`（`yunet`） | 人脸检测器选择 |
+| `tracker` | `bytetrack` / `sort`（`bytetrack`） | 多目标关联策略 |
+| `scoreThreshold` | `0.3`–`0.9`（`0.6`） | 高分检测框阈值 |
+| `lowScoreThreshold` | `0.1`–`0.5`（`0.2`） | ByteTrack 低分框恢复阈值 |
+| `iouThreshold` | `0.1`–`0.7`（`0.3`） | 匈牙利匹配最低 IoU 阈值 |
+| `maxAge` | 整数 `5`–`60`（`20`） | 目标遮挡/丢失后保留预测的帧数 |
+| `detectInterval` | 整数 `1`–`5`（`1`） | 检测执行间隔，中间帧仅作 Kalman 预测 |
+
+`POST /api/tracking/sessions/{sessionId}/frame` 返回字段：`sessionId`、`frameIndex`、`imageSize`（`width`、`height`）、`detector`、`tracker`、`backend`、`predictedOnly`、`detectionCount`、`activeTrackCount`、`totalIds`、`tracks[]`（`trackId`、`box` `[x,y,w,h]`、`score`、`landmarks` 5 点或 `null`、`state` 为 `active`/`lost`、`age`、`hits`、`center`、`trail`）与 `timingMs`（`decodeMs`、`detectMs`、`trackMs`、`totalMs`）。
+
+错误响应格式为 `{"detail":"原因"}`：
+
+| 状态码 | 原因 |
+| --- | --- |
+| 400 | `params` 非对象、未知/越界参数或图像不是有效 JPEG/PNG。 |
+| 404 | `sessionId` 不存在或已过期，或请求的样例视频不在清单中。 |
+| 413 | 单帧大小或宽高超限。 |
+| 415 | 请求不是 `multipart/form-data`。 |
+| 503 | 所选 `yunet` 本地权重缺失或 SHA-256 校验失败。 |

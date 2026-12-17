@@ -11,6 +11,7 @@
 | 图像分类 | `/experiments/classification` | 传统（BoW+SVM、HOG+SVM、LBP+颜色+决策树）；深度（AlexNet、VGG-16、GoogLeNet、ResNet-18、MobileNetV3-Large、ViT-B/16，含多层特征图与 Grad-CAM） | 本地后端（CPU / MPS / CUDA） |
 | 目标检测 | `/experiments/detection` | 滑窗 HOG+SVM、选择性搜索、Faster R-CNN（ResNet-50 FPN V2）、YOLOv8n，支持同图双模型对照 | 本地后端（CPU / MPS / CUDA） |
 | 图像分割 | `/experiments/segmentation` | 阈值分割（固定/Otsu/自适应）、分水岭、颜色 K-Means、DeepLabV3（ResNet-50）、LRASPP（MobileNetV3-Large），支持同图双模型对照 | 本地后端（CPU / MPS / CUDA） |
+| 实时人脸追踪 | `/experiments/tracking` | YuNet（5 关键点）、Viola-Jones Haar、ByteTrack（双阶段关联）、SORT（单阶段关联），支持内置示例、上传视频与本地摄像头 | 本地后端（CPU） |
 
 ## 快速开始
 
@@ -44,6 +45,9 @@ uv run --no-sync python -m classification.prepare_traditional
 uv run --no-sync python -m classification.prepare_models --models all
 uv run --no-sync python -m detection.prepare_models --models all
 uv run --no-sync python -m segmentation.prepare_models --models all
+uv run --no-sync python -m tracking.prepare_models
+# 校验（或重新生成）实时人脸追踪实拍示例视频：
+uv run --no-sync python -m tracking.prepare_samples --verify-only
 ```
 
 > 使用 `--extra classification`、`--extra detection` 等时，启动后端服务请保持 `PYTORCH_ENABLE_MPS_FALLBACK` 未设置或为 `0`，由服务统一处理设备选择与回退。
@@ -82,3 +86,5 @@ cd frontend && npm run build
 - [后端算法与参数说明](backend/ALGORITHMS.md)：后端实现细节、模型清单与默认超参数
 - [平台算法清单](docs/platform-algorithms.md)：全平台已接入算法与节点一览
 - [算法分类体系](docs/algorithm-taxonomy.md)：实验分类组织规范
+
+> 内置示例图像与实拍短视频分别源自 `scikit-image` / NASA / Library of Congress（Public Domain / CC0-1.0）及 Intel IoT DevKit `sample-videos`（CC-BY-4.0），具体来源与许可证记录于各目录 `manifest.json`。

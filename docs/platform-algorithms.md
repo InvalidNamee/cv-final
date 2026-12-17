@@ -36,7 +36,7 @@
 | 4 | 图像分割 | `/experiments/segmentation` + `backend/segmentation/` | 核心 | 单图 / 视频静态帧 | 后端 OpenCV-Python + PyTorch/torchvision | **已接入（5 项）** | 可选主要任务 |
 | 5 | 目标检测 | `/experiments/detection` + `backend/detection/` | 核心 | 单图 / 视频静态帧 | 后端 OpenCV-contrib + PyTorch/torchvision + Ultralytics YOLOv8n | **已接入（4 项）** | 可选主要任务 |
 | 6 | 人脸检测与识别 | `/experiments/face` + `backend/face/` | 扩展 | 单图 / 视频帧 + 小型本地人脸库 | 后端 OpenCV-Python | 待实现（扩展） | 扩展模块 |
-| 7 | 目标跟踪 | `/experiments/tracking` + `backend/tracking/` | 扩展 | 本地 / 内置短视频 + 首帧目标框 | 后端 OpenCV-contrib | 待实现（扩展） | 扩展模块 |
+| 7 | 实时人脸追踪 | `/experiments/tracking` + `backend/tracking/` | 扩展 | 内置短视频 / 上传视频 / 本地摄像头 | 后端 OpenCV（YuNet/Haar + Kalman）+ SciPy | **已接入（2 检测器 × 2 追踪器）** | 扩展模块 |
 
 > **说明**：原「经典实验」（`/experiments/classic`）直接删除并复用归位至第 1、2 类；「传统学习与降维」占位页（`/experiments/traditional`）已移除，不作为可运行分类。
 
@@ -174,12 +174,12 @@
 
 ---
 
-## 9. 目标跟踪（扩展 · 待实现）
+## 9. 实时人脸追踪（扩展 · 已接入）
 
-呼应作业扩展建议及课件第 7 章内容，演示**跨帧连续目标跟踪**（区别于单帧图像算法）：
-- **输入契约**：导入本地短视频或内置跟踪短视频，在首帧/指定起始帧交互框选初始目标 ROI $(x, y, w, h)$ 并提交连续片段至后端。
-- **单目标跟踪（SOT · OpenCV-contrib）**：支持切换 `CSRT` / `KCF`（搭配光流失效提示），逐帧追踪目标并返回连续边框序列、跟踪状态（正常/目标丢失）、关键帧标注图像、中心点运动轨迹与总耗时。
-- **进阶可选**：若时间允许，基于第 7 节目标检测输出叠加 IoU / Kalman 关联（SORT 思路）演示多目标 ID 保持。
+呼应作业扩展建议及课件第 7 章内容，演示**跨帧连续多目标追踪**（区别于单帧图像算法）：
+- **输入契约**：支持内置演示短视频（`backend/samples/tracking/`）、本地视频文件上传（MP4/WebM/MOV）与本地摄像头（`getUserMedia`）三种输入；前端按长边 ≤ 640 px 抽帧并以单飞行 HTTP 请求发送至会话端点 `/api/tracking/sessions/{sessionId}/frame`，支持拖动进度重置与生命周期自动回收。
+- **检测器与多目标关联（CPU）**：后端支持切换 **YuNet**（`cv.FaceDetectorYN` + 5 关键点，离线校验 `face_detection_yunet_2023mar.onnx`）与 **Viola-Jones Haar**（内置 `haarcascade_frontalface_default.xml`），结合 8 维 `cv.KalmanFilter` 与 `scipy.optimize.linear_sum_assignment` IoU 匹配提供 **ByteTrack**（高低分双阶段关联）与 **SORT**（单阶段关联）对比；支持检测间隔跳帧仅预测（`predictedOnly`），逐帧返回轨迹、5 关键点、历史中心点轨迹及解码/检测/追踪分项耗时。
+- **边界说明**：本模块聚焦人脸检测与跨帧 ID 持续追踪，1:N 身份识别（SFace + 本地人脸库）仍预留给独立的 `backend/face/` 子包。
 
 ---
 
@@ -197,7 +197,7 @@ backend/
 ├── segmentation/                # 图像分割子包（传统阈值/分水岭/K-Means + DeepLabV3/LRASPP）
 ├── detection/                   # 目标检测子包（滑窗 HOG+SVM / Selective Search / Faster R-CNN / YOLOv8n）
 ├── face/                        # 人脸检测与识别子包（扩展：YuNet + SFace + 本地小库）
-├── tracking/                    # 目标跟踪子包（扩展：CSRT / KCF 视频连续帧追踪）
+├── tracking/                    # 实时人脸追踪子包（已接入：YuNet/Haar + Kalman ByteTrack/SORT）
 ├── models/                      # 全局统一离线权重与模型文件目录（CV_MODEL_DIR）
 ├── samples/                     # 按任务分目录存放本地演示样例：<task>/
 └── tests/                       # 与任务子包同构的测试目录：tests/<task>/
