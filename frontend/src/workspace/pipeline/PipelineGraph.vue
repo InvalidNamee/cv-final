@@ -38,6 +38,7 @@ import { operationIcon, operationIconPaths, pipelineIcon, pipelineIconPaths } fr
 import { hasBackendImage, bodyHalfHeight, RIGHT_FACE_SCREEN_SCALE, RIGHT_FACE_SHEAR, type RuntimeSizingHint } from './tensorSizing'
 import {
   createThreePipelineScene,
+  PATH_ACCENT,
   projectedStageWidth,
   type NodeTextureSource,
   type ProjectedAnchor,
@@ -49,6 +50,8 @@ const props = defineProps<{
   registry: RuntimeRegistry<Component>
   store: DataStore
   refs: Readonly<Record<string, DataRef>>
+  highlightedPath?: ReadonlySet<string>
+  statusLabels?: Readonly<Record<string, string>>
   selected?: string
   cursor?: string
   states?: Record<string, OperationState>
@@ -185,6 +188,7 @@ function currentSceneState() {
     selected: props.selected,
     cursor: props.cursor,
     runningIds: runningIds.value,
+    highlightedPath: props.highlightedPath,
     reducedMotion: isReducedMotion(),
     textures: nodeTextures.value,
   }
@@ -327,6 +331,7 @@ function hasAvailableThumbnailImage(node: DataNode, artifact?: RuntimeValue): bo
   if (value && typeof value === 'object' && !(value instanceof Blob) && !('rows' in value)) {
     const record = value as Record<string, unknown>
     if (record.kind === 'png-base64') return typeof record.base64 === 'string' && record.base64.length > 0
+    if (record.kind === 'image-url') return typeof record.url === 'string' && record.url.length > 0
     return false
   }
   return true
@@ -711,6 +716,8 @@ function onMediaError(id: string, event: Event) {
 
 function stageStatus(stage: ProjectedStage) {
   const ops = stage.operationNodeIds
+  const label = props.statusLabels?.[ops[0]]
+  if (label) return { label, tone: stateKind(label), hasCursor: false }
   const total = ops.length
   let done = 0
   let running = false
@@ -730,6 +737,7 @@ function stageStatus(stage: ProjectedStage) {
 }
 
 function state(node: SceneNode) {
+  if (props.statusLabels?.[node.id]) return props.statusLabels[node.id]
   if (node.kind === 'stage' && node.stageData) {
     return stageStatus(node.stageData).label
   }
@@ -758,7 +766,7 @@ function state(node: SceneNode) {
 }
 
 function stateKind(label: string) {
-  if (label === '已就绪' || label === '有效空结果' || label.startsWith('已完成')) return 'ready'
+  if (label === '纯预测' || label === '检测帧' || label === '已就绪' || label === '有效空结果' || label.startsWith('已完成')) return 'ready'
   if (label.startsWith('运行中')) return 'running'
   if (label.startsWith('失败') || label === '已取消') return 'error'
   if (label === '下一步' || /^\d+\/\d+$/.test(label)) return 'next'
@@ -791,7 +799,7 @@ onMounted(() => {
 })
 
 watch(
-  [() => props.selected, () => props.cursor, runningIds, nodeTextures],
+  [() => props.selected, () => props.cursor, () => props.highlightedPath, runningIds, nodeTextures],
   () => {
     sceneController?.updateState(currentSceneState())
   },
@@ -898,7 +906,7 @@ onBeforeUnmount(() => {
             </marker>
           </defs>
           <g v-for="edge in displayLayout.edges" :key="edge.id" :data-from="edge.from" :data-to="edge.to" :data-port="edge.port">
-            <path :d="edge.path" fill="none" :stroke="edge.color" stroke-width="1.65" stroke-opacity="0.82"
+            <path :d="edge.path" fill="none" :stroke="highlightedPath?.has(edge.from) && highlightedPath.has(edge.to) ? PATH_ACCENT : edge.color" stroke-width="1.65" stroke-opacity="0.82"
               stroke-linejoin="round" stroke-linecap="round" :marker-end="edgeHasArrowhead(edge) ? 'url(#' + markerId + ')' : undefined" />
             <title>{{ edge.from }} → {{ edge.to }} · {{ edge.port }}</title>
           </g>

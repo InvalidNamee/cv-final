@@ -14,7 +14,10 @@ export interface ProjectedAnchor {
   height: number
 }
 
+export const PATH_ACCENT = '#2563eb'
+
 export interface ThreeSceneState {
+  highlightedPath?: ReadonlySet<string>
   selected?: string
   cursor?: string
   runningIds?: ReadonlySet<string>
@@ -290,6 +293,8 @@ export function createPipelineSceneGraph(): PipelineSceneGraph {
   const edgeMaterials = new Map<string, THREE.MeshBasicMaterial>()
   const arrowMaterials = new Map<string, THREE.MeshBasicMaterial>()
   const segmentPool: THREE.Mesh[] = []
+  const pathMeshes: { mesh: THREE.Mesh; from: string; to: string; base: THREE.Material | THREE.Material[]; arrow: boolean }[] = []
+  let highlightedPath: ReadonlySet<string> | undefined
   const arrowPool: THREE.Mesh[] = []
   let segCursor = 0
   let arrowCursor = 0
@@ -584,10 +589,20 @@ export function createPipelineSceneGraph(): PipelineSceneGraph {
     const z = -2
     const pts3 = edge.points.map((pt: Point) => new THREE.Vector3(toWorldX(pt.x, layout), toWorldY(pt.y, layout), z))
 
+    const first = segCursor
+    const cone = arrowCursor
     const radius = edge.isSkip ? 1.3 : 1.05
     const plan = planEdgeSegments(pts3, edgeHasArrowhead(edge))
     for (const [from, to] of plan.segments) placeSegment(from, to, edge.color, radius)
     if (plan.arrow) placeArrowCone(plan.arrow.tip, plan.arrow.dir, edge.color, ARROW_RADIUS, plan.arrow.length)
+    for (let i = first; i < segCursor; i++) {
+      const mesh = segmentPool[i]
+      pathMeshes.push({ mesh, from: edge.from, to: edge.to, base: mesh.material, arrow: false })
+    }
+    if (arrowCursor > cone) {
+      const mesh = arrowPool[cone]
+      pathMeshes.push({ mesh, from: edge.from, to: edge.to, base: mesh.material, arrow: true })
+    }
   }
 
   function placeOperationBridge3D(node: SceneNode, layout: GraphSceneLayout) {
@@ -601,6 +616,14 @@ export function createPipelineSceneGraph(): PipelineSceneGraph {
   }
 
   function syncState(state: ThreeSceneState): { pulseOn: boolean } {
+    if (highlightedPath !== state.highlightedPath) {
+      highlightedPath = state.highlightedPath
+      for (const { mesh, from, to, base, arrow } of pathMeshes) {
+        mesh.material = highlightedPath?.has(from) && highlightedPath.has(to)
+          ? (arrow ? getArrowMaterial(PATH_ACCENT) : getEdgeMaterial(PATH_ACCENT))
+          : base
+      }
+    }
     const selected = state.selected
     const selectedKey = selected
       ? (selected.startsWith('stage:') ? selected : (nodeVisualMeshes.has('op:' + selected) ? 'op:' + selected : 'data:' + selected))
@@ -672,6 +695,8 @@ export function createPipelineSceneGraph(): PipelineSceneGraph {
         }
       }
 
+      pathMeshes.length = 0
+      highlightedPath = undefined
       segCursor = 0
       arrowCursor = 0
       for (const edge of layout.edges) placeEdge3D(edge, layout)
@@ -707,6 +732,7 @@ export function createPipelineSceneGraph(): PipelineSceneGraph {
       nodeVisualMeshes.clear()
       while (edgeGroup.children.length > 0) edgeGroup.remove(edgeGroup.children.pop()!)
       while (rootGroup.children.length > 0) rootGroup.remove(rootGroup.children.pop()!)
+      pathMeshes.length = 0
       segmentPool.length = 0
       arrowPool.length = 0
       unitCylinderGeom?.dispose()

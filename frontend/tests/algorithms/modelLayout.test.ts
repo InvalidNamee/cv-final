@@ -1,5 +1,6 @@
 import {test, expect} from 'vitest'
 import { pipelineRegistry, pipelineRegistrations } from '../../src/app/pipelineRegistry'
+import { trackingProjection } from '../../src/workspace/tracking/trackingPipeline'
 import {projectPipeline} from '../../src/core/pipeline/projection'
 import {computeElkLayout, type SceneEdge} from '../../src/workspace/pipeline/elkLayout'
 import { segmentHitsRect } from '../fixtures/layout'
@@ -45,6 +46,19 @@ test.each([
 test.each(pipelineRegistrations.algorithms.map(a => a.id))('%s 默认、全开、全关与单段切换', async id => {
   const plan = pipelineRegistry.resolve(id, pipelineRegistry.algorithm(id)!.executorId ?? 'opencv-wasm')
   const projection = projectPipeline(plan)
+  await verifyLayout(id, projection, plan.algorithm.pipeline.outputNodeIds)
+}, 30000)
+
+test.each(['yunet', 'haar'] as const)('%s 实时图四种关联与跳帧配置的所有阶段组合', async detector => {
+  for (const tracker of ['bytetrack', 'sort'] as const) {
+    for (const bypass of [true, false]) {
+      const projection = trackingProjection(detector, tracker, bypass)
+      await verifyLayout([detector, tracker, bypass].join('/'), projection, ['tracks'], true)
+    }
+  }
+}, 30000)
+
+async function verifyLayout(id: string, projection: ReturnType<typeof projectPipeline>, outputIds: readonly string[], exhaustive = false) {
   const stages = projection.stages.filter(stage => stage.collapsible)
   const operationColors = new Map(projection.graph.map(op => [op.id, op.color]))
   const all = stages.map(stage => stage.id)
@@ -53,6 +67,9 @@ test.each(pipelineRegistrations.algorithms.map(a => a.id))('%s 默认、全开�
   for (const [index, stage] of all.entries()) {
     cases.add(all.filter(key => initial.includes(key) !== (stage === key)).join())
     if (initial.length && index > 0) cases.add(all.slice(index - 1, index + 1).join())
+  }
+  if (exhaustive) {
+    for (let mask = 0; mask < 2 ** all.length; mask++) cases.add(all.filter((_, i) => mask & (1 << i)).join())
   }
   for (const list of cases) {
     const folded = new Set(list ? list.split(',') : [])
@@ -82,7 +99,7 @@ test.each(pipelineRegistrations.algorithms.map(a => a.id))('%s 默认、全开�
         }
       }
     }
-    for (const output of plan.algorithm.pipeline.outputNodeIds) {
+    for (const output of outputIds) {
       expect(keys.has('data:' + output)).toBe(true)
       expect(layout.edges.some(e => e.from === 'data:' + output && e.to.startsWith('stage:'))).toBe(false)
     }
@@ -100,4 +117,4 @@ test.each(pipelineRegistrations.algorithms.map(a => a.id))('%s 默认、全开�
     }
     expect(crossings(layout.edges), id + ':' + list).toEqual([])
   }
-}, 30000)
+}

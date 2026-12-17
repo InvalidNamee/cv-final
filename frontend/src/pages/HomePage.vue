@@ -56,7 +56,7 @@ figcaption span:last-child { color: var(--wb-io-out-text); background: var(--wb-
 .steps li:not(:last-child)::after { content: ''; height: 1px; background: var(--color-line); margin: 0 2vw; flex: 1; }
 .steps span { background: var(--color-primary-soft); color: var(--color-primary-hover); font-weight: 650; border-radius: 50%; width: 1.7rem; text-align: center; line-height: 1.7rem; }
 .steps h3 { font-size: .94rem; font-weight: 550; }
-.experiments { display: grid; gap: 1rem; grid-template-columns: repeat(5,minmax(0,1fr)); margin-top: 1rem; }
+.experiments { display: grid; gap: 1rem; grid-template-columns: repeat(3,minmax(0,1fr)); margin-top: 1rem; }
 @media (max-width: 1120px) { .experiments { grid-template-columns: repeat(3,minmax(0,1fr)); } }
 @media (max-width: 850px) {
   .experiments { grid-template-columns: repeat(2,minmax(0,1fr)); }

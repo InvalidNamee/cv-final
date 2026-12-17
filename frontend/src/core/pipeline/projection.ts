@@ -1,5 +1,5 @@
 import type { StageStep } from '../schema/pipeline'
-import type { ResolvedPipeline } from './resolve'
+import type { ResolvedOperation, ResolvedPipeline } from './resolve'
 
 export interface ProjectedStageSchematicNode {
   id: string
@@ -33,7 +33,20 @@ export interface ProjectedStage {
 
 const STAGE_ACCENT_PALETTE = ['#2563eb', '#0f766e', '#7c3aed', '#b45309', '#be123c'] as const
 
-export function projectPipeline(plan: ResolvedPipeline) {
+// 实时流只提供结构与讲解，不需要为展示注册静态执行器。
+export type DisplayOperation = Pick<ResolvedOperation, 'node' | 'inputs' | 'outputs'> & {
+  definition: Pick<ResolvedOperation['definition'], 'label' | 'presentation'>
+}
+
+interface DisplayPlan {
+  data: ResolvedPipeline['data']
+  steps: ResolvedPipeline['steps']
+  algorithm: { pipeline: Pick<ResolvedPipeline['algorithm']['pipeline'], 'inputNodeIds' | 'outputNodeIds' | 'stages'> }
+  sequence: readonly DisplayOperation[]
+  operations: ReadonlyMap<string, DisplayOperation>
+}
+
+export function projectPipeline(plan: DisplayPlan) {
   const producers = Object.fromEntries(plan.sequence.flatMap(operation => [...operation.outputs.values()]
     .map(node => [node.id, operation.node.id])))
 

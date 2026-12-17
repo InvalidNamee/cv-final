@@ -91,6 +91,17 @@ const tail = 'M310 198 C389 221 368 155 393 148 C422 140 425 169 410 171 C396 16
       <rect x="162" y="40" width="262" height="190" stroke-width="3" />
       <path d="M162 66V40h26m210 0h26v26m0 138v26h-26m-210 0h-26v-26" stroke-width="9" />
     </g>
+    <g v-if="mode === 'tracking'">
+      <path class="trace" d="M110 176 Q170 150 240 120" pathLength="1" fill="none" stroke="#008779" stroke-width="4" stroke-linecap="round" stroke-dasharray="8 6" />
+      <rect class="box" x="172" y="38" width="136" height="142" rx="6" fill="none" stroke="#008779" stroke-width="4" />
+      <rect x="172" y="16" width="54" height="22" rx="4" fill="#008779" />
+      <text x="199" y="31" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">ID #1</text>
+      <circle cx="215" cy="109" r="4" fill="#ffbe74" />
+      <circle cx="265" cy="109" r="4" fill="#ffbe74" />
+      <circle cx="240" cy="130" r="4" fill="#ffbe74" />
+      <circle cx="226" cy="144" r="3.5" fill="#72bbef" />
+      <circle cx="254" cy="144" r="3.5" fill="#72bbef" />
+    </g>
   </svg>
 </template>
 

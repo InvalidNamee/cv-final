@@ -15,6 +15,7 @@ const props = defineProps<{
   selectedStep?: PipelineProjection['steps'][number]
   selectedStage?: ProjectedStage
   states?: Readonly<Record<string, OperationState>>
+  statusLabels?: Readonly<Record<string, string>>
   cursor?: string
   detailNodes: readonly { port: string; data: DataNode }[]
   values: Readonly<Record<string, unknown>>
@@ -29,6 +30,7 @@ const emit = defineEmits<{
 }>()
 
 function stageStepStatus(opId: string) {
+  if (props.statusLabels?.[opId]) return { label: props.statusLabels[opId], tone: 'idle' }
   const st = props.states?.[opId]?.status
   if (st === 'succeeded') return { label: '已完成', tone: 'ready' }
   if (st === 'running') return { label: '运行中', tone: 'running' }
@@ -78,9 +80,10 @@ function opLabel(opId: string) {
       <StepExplanation :step="selectedStep" :values="values" :registry="registry" :store="store" :refs="refs" />
     </template>
 
-    <div v-if="detailNodes.length" class="visual-section" aria-label="可视化">
+    <div v-if="detailNodes.length || $slots.visualization" class="visual-section" aria-label="可视化">
       <h3 v-if="!selectedStage" class="wb-detail-heading">可视化</h3>
-      <div class="detail-images">
+      <slot name="visualization" />
+      <div v-if="detailNodes.length" class="detail-images">
         <div v-for="entry in detailNodes" :key="entry.port + ':' + entry.data.id" class="detail-entry">
           <p class="small muted detail-port-label">{{ entry.port }}</p>
           <PipelineDataView :node="entry.data" :registry="registry" :store="store" :refs="refs" show-provenance

@@ -57,6 +57,13 @@ watch([() => props.bindings.image, () => props.config], ([source, config], _, on
     skipped.value = '已跳过'
     return
   }
+  if (raw && typeof raw === 'object' && 'kind' in raw && (raw as { kind?: unknown }).kind === 'image-url') {
+    const staticUrl = (raw as { url?: unknown }).url
+    if (typeof staticUrl === 'string' && staticUrl.length > 0) {
+      url.value = staticUrl
+    }
+    return
+  }
   if (typeof options?.pngField === 'string') {
     const fieldVal = raw && typeof raw === 'object' ? (raw as Record<string, unknown>)[options.pngField] : undefined
     if (typeof fieldVal !== 'string' || fieldVal.length === 0) return

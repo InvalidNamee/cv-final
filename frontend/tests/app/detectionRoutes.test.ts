@@ -35,7 +35,7 @@ test('主导航、首页卡片与关于页方法表使用同一目标检测分�
   ])
   expect(detectionCategory.groups.map(group => group.name)).toEqual(['传统检测方法', '深度检测模型'])
   expect(routes.filter(route => route.meta?.title).map(route => route.meta?.title)).toEqual([
-    '首页', '基础图像处理', '特征提取与匹配', '图像分类', '图像分割', '目标检测', '关于',
+    '首页', '基础图像处理', '特征提取与匹配', '图像分类', '图像分割', '目标检测', '实时人脸追踪', '关于',
   ])
   expect(routes.find(route => route.name === 'detection-algorithm')?.meta?.section).toBe('detection')
   expect(routes.find(route => route.name === 'detection')?.redirect).toEqual({

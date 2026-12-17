@@ -11,10 +11,11 @@ const descriptions: Record<string, string> = {
   classification: '判断一幅图像属于哪个类别。',
   segmentation: '逐个像素区分目标和背景。',
   detection: '找出画面中的目标，标出位置和类别。',
+  tracking: '实时检测视频或摄像头中的人脸，跨帧维持 ID 与运动轨迹。',
 }
 const mode = String(props.entry.name)
 const methods = props.entry.meta?.experiment?.methods ?? []
-const examples = methods.filter(method => /^(Canny|高斯平滑|SIFT 特征|特征点匹配|ResNet-18|AlexNet|阈值分割|DeepLabV3|YOLOv8n|滑窗 HOG)/.test(method.name))
+const examples = methods.filter(method => /^(Canny|高斯平滑|SIFT 特征|特征点匹配|ResNet-18|AlexNet|阈值分割|DeepLabV3|YOLOv8n|滑窗 HOG|YuNet|ByteTrack)/.test(method.name))
 const hovered = ref(false)
 const focused = ref(false)
 </script>

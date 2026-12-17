@@ -34,7 +34,7 @@ test('导航、首页卡片与关于页使用同一图像分割分区', () => {
   ])
   expect(segmentationCategory.groups.map(group => group.name)).toEqual(['传统分割方法', '语义分割模型'])
   expect(routes.filter(route => route.meta?.title).map(route => route.meta?.title)).toEqual([
-    '首页', '基础图像处理', '特征提取与匹配', '图像分类', '图像分割', '目标检测', '关于',
+    '首页', '基础图像处理', '特征提取与匹配', '图像分类', '图像分割', '目标检测', '实时人脸追踪', '关于',
   ])
   expect(routes.find(route => route.name === 'segmentation-algorithm')?.meta?.section).toBe('segmentation')
 })

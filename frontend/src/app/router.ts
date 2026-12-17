@@ -14,9 +14,9 @@ declare module 'vue-router' {
   }
 }
 
-function guardAlgorithm(validIds: readonly string[]) {
+function guardRouteParam(paramKey: string, validIds: readonly string[]) {
   return (to: RouteLocationNormalized) => {
-    const raw = to.params.algorithmId
+    const raw = to.params[paramKey]
     const id = Array.isArray(raw) ? raw[0] : raw
     if (typeof id === 'string' && validIds.includes(id)) return true
     return {
@@ -27,6 +27,12 @@ function guardAlgorithm(validIds: readonly string[]) {
     }
   }
 }
+
+function guardAlgorithm(validIds: readonly string[]) {
+  return guardRouteParam('algorithmId', validIds)
+}
+
+const TRACKING_ITEMS = ['yunet', 'haar', 'bytetrack', 'sort', 'demo'] as const
 
 export const routes: RouteRecordRaw[] = [
   { path: '/', name: 'home', component: () => import('../pages/HomePage.vue'), meta: { title: '首页' } },
@@ -171,6 +177,32 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('../pages/DetectionPage.vue'),
     meta: { section: 'detection' },
     beforeEnter: guardAlgorithm(detectionCategory.algorithmIds),
+  },
+  {
+    path: '/experiments/tracking',
+    name: 'tracking',
+    redirect: { name: 'tracking-item', params: { itemId: 'yunet' } },
+    meta: {
+      title: '实时人脸追踪',
+      section: 'tracking',
+      experiment: {
+        summary: '通过本地摄像头实时流、上传视频或内置短视频样例，演示人脸检测与多目标跨帧追踪。',
+        methods: [
+          { name: 'YuNet 人脸检测', call: 'cv.FaceDetectorYN', purpose: '轻量单阶段检测人脸框、置信度与 5 个面部关键点' },
+          { name: 'Viola-Jones Haar 级联', call: 'cv.CascadeClassifier', purpose: '经典 Haar-like 级联分类器人脸检测对照' },
+          { name: 'ByteTrack 多目标追踪', call: 'cv.KalmanFilter / linear_sum_assignment', purpose: 'Kalman 预测结合高低分双阶段 IoU 匹配稳住 Track ID' },
+          { name: 'SORT 多目标追踪', call: 'cv.KalmanFilter / linear_sum_assignment', purpose: 'Kalman 预测结合高分单阶段 IoU 匹配对照' },
+        ],
+      },
+    },
+  },
+  {
+    path: '/experiments/tracking/:itemId(yunet|haar|bytetrack|sort|demo)',
+    name: 'tracking-item',
+    component: () => import('../pages/TrackingPage.vue'),
+    props: route => ({ item: String(route.params.itemId) }),
+    meta: { section: 'tracking' },
+    beforeEnter: guardRouteParam('itemId', TRACKING_ITEMS),
   },
   { path: '/about', name: 'about', component: () => import('../pages/AboutPage.vue'), meta: { title: '关于' } },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('../pages/NotFoundPage.vue') },

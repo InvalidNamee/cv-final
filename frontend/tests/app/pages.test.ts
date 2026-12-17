@@ -20,9 +20,9 @@ test('基础与特征页面传入页面级分类和默认算法', () => {
   expect(feature.find('.module-note').exists()).toBe(false)
 })
 
-test('导航注册两个新实验分区', () => {
+test('导航注册六个实验分区', () => {
   expect(routes.filter(route => route.meta?.title).map(route => route.meta?.title)).toEqual([
-    '首页', '基础图像处理', '特征提取与匹配', '图像分类', '图像分割', '目标检测', '关于',
+    '首页', '基础图像处理', '特征提取与匹配', '图像分类', '图像分割', '目标检测', '实时人脸追踪', '关于',
   ])
 })
 
