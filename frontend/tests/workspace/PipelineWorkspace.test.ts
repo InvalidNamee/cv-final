@@ -387,7 +387,7 @@ test('选择素材弹窗保留当前输入，明确取帧才替换并返回工�
   vi.stubGlobal('fetch', vi.fn(async () => ({
     ok: true, blob: async () => new Blob(['video'], { type: 'video/mp4' }),
   })))
-  await media.get('button[aria-label="示例视频"]').trigger('click')
+  await media.get('button[aria-label="实景行人短片"]').trigger('click')
   await flushPromises()
   expect(media.find('video').exists()).toBe(true)
   expect(wrapper.get('.status-line').text()).toContain('保留图像')
@@ -402,14 +402,14 @@ test('选择素材弹窗保留当前输入，明确取帧才替换并返回工�
   await media.get('.frame-tools button').trigger('click')
   await flushPromises()
   expect(wrapper.findComponent(MediaInput).exists()).toBe(false)
-  expect(wrapper.get('.status-line').text()).toContain('示例视频')
-  expect(wrapper.get('.work-toolbar').text()).not.toContain('示例视频')
+  expect(wrapper.get('.status-line').text()).toContain('实景行人短片')
+  expect(wrapper.get('.work-toolbar').text()).not.toContain('实景行人短片')
   const mediaDialog = wrapper.findAllComponents({ name: 'Dialog' }).find(dialog => dialog.props('header') === '选择素材')!
   expect(mediaDialog.props('dismissableMask')).toBe(true)
   mediaDialog.vm.$emit('update:visible', false)
   await flushPromises()
   mediaDialog.vm.$emit('after-hide')
-  expect(wrapper.get('.status-line').text()).toContain('示例视频')
+  expect(wrapper.get('.status-line').text()).toContain('实景行人短片')
   expect(document.activeElement).toBe(button('选择素材').element)
   wrapper.unmount()
 })

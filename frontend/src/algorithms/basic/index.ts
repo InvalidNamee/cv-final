@@ -196,7 +196,7 @@ function connectedComponents(): Algorithm {
   const colored = imageNode('colored', '区域着色图', cornerOverlay)
   return buildAlgorithm({
     id: 'connected-components', name: '连通域分析', description: '二值化后标记八连通区域并查看统计。',
-    sampleId: 'canny-shapes', output: 'colored',
+    sampleId: 'classic-coins', output: 'colored',
     data: [original, gray, binary, labels, stats, colored],
     steps: [
       { id: 'to-gray', operationId: 'grayscale', label: '灰度化', inputs: { input: 'original' }, outputs: { gray } },

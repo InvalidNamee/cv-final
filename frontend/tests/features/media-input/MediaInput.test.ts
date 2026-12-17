@@ -71,7 +71,7 @@ test('打开内置图像样例', async () => {
 
   expect(fetchMock).toHaveBeenCalledWith('/samples/canny-shapes.png')
   const selection = selections(wrapper).at(-1)
-  expect(selection?.label).toContain('示例图像')
+  expect(selection?.label).toContain('经典人像')
   expect(selection?.metadata).toMatchObject({ source: 'asset', asset: 'canny-shapes' })
   expect(await selection?.blob.text()).toBe('sample')
 })

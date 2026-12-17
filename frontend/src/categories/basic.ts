@@ -3,7 +3,7 @@ import { classicImageContract } from '../algorithms/shared/classicImage'
 
 export const basicCategory: Category = defineCategory({
   id: 'basic-image-processing',
-  demoSampleIds: ['canny-shapes', 'moving-shapes', 'shapes-low-contrast', 'basic-detail', 'feature-texture'],
+  demoSampleIds: ['canny-shapes', 'moving-shapes', 'shapes-low-contrast', 'basic-detail', 'feature-texture', 'classic-coins'],
   name: '基础图像处理',
   sampleContract: classicImageContract,
   semanticTags: ['basic', 'image-processing'],

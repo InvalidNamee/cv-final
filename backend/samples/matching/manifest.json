@@ -1,18 +1,22 @@
 [
   {
     "id": "texture",
-    "title": "纹理图重叠视角",
-    "description": "同一张项目样例经重叠裁剪，图 B 另做小幅透视变换。",
+    "title": "建筑立面重叠视角",
+    "description": "源自历史建筑立面照片（Chapel）的左右重叠视角，右图附加轻微透视倾角，适合 SIFT/ORB 特征匹配与全景拼接。",
     "imageA": "texture-a.jpg",
     "imageB": "texture-b.png",
-    "source": "frontend/public/samples/feature-texture.png"
+    "source": "https://www.loc.gov/resource/hhh.sc0340.photos/?sp=1",
+    "author": "Thomas T. Waterman / Historic American Buildings Survey",
+    "license": "Public Domain (U.S. Government)"
   },
   {
     "id": "details",
-    "title": "细节图倾斜视角",
-    "description": "同一张项目样例经重叠裁剪，图 B 另做小幅透视变换。",
+    "title": "咖啡杯静物倾斜视角",
+    "description": "源自经典咖啡杯静物照片（Coffee）的重叠裁剪视角，右图附加轻微透视倾角，适合近景局部纹理匹配。",
     "imageA": "details-a.jpg",
     "imageB": "details-b.png",
-    "source": "frontend/public/samples/basic-detail.png"
+    "source": "https://scikit-image.org/docs/0.25.x/api/skimage.data.html#skimage.data.coffee",
+    "author": "Rachel Michetti",
+    "license": "CC0-1.0"
   }
 ]

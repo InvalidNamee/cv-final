@@ -448,9 +448,9 @@ test('同一 sidebar 的不同小类共用当前素材', async () => {
 })
 
 test.each([
-  ['basic-image-processing', 'canny', '示例图像'],
-  ['basic-image-processing', 'color-space', '示例图像'],
-  ['feature-extraction', 'harris', '纹理样例'],
+  ['basic-image-processing', 'canny', '经典人像（Astronaut）'],
+  ['basic-image-processing', 'color-space', '经典人像（Astronaut）'],
+  ['feature-extraction', 'harris', '建筑立面纹理（Chapel）'],
 ] as const)('%s 无记忆时自动加载首个兼容图像样例，不写入用户素材库且不自动运行', async (categoryId, algorithmId, expectedName) => {
   const db = createExperimentDatabase('auto-demo-' + categoryId + ':' + crypto.randomUUID())
   const invoke = vi.fn(outputBlobs)
@@ -504,7 +504,7 @@ test('分类已有最近记忆时优先恢复记忆素材，不被默认样例�
   resolveSlowDemo({ ok: true, blob: async () => new NodeBlob(['late-demo'], { type: 'image/png' }) as unknown as Blob })
   await flushPromises()
   expect(racing.wrapper.get('.status-line').text()).toContain('抢先手动选图')
-  expect(racing.wrapper.get('.status-line').text()).not.toContain('示例图像')
+  expect(racing.wrapper.get('.status-line').text()).not.toContain('经典人像（Astronaut）')
   expect(racing.wrapper.get('.work-toolbar').text()).not.toContain('抢先手动选图')
   racing.wrapper.unmount()
   await db.close()

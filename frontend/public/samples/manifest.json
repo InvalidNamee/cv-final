@@ -1,0 +1,64 @@
+[
+  {
+    "id": "canny-shapes",
+    "filename": "canny-shapes.png",
+    "name": "经典人像（Astronaut）",
+    "description": "宇航员 Eileen Collins 经典标准彩色人像",
+    "source": "https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/astronaut.png",
+    "author": "NASA",
+    "license": "Public Domain (NASA)",
+    "type": "image"
+  },
+  {
+    "id": "basic-detail",
+    "filename": "basic-detail.png",
+    "name": "经典摄影师（Cameraman）",
+    "description": "经典高细节灰度摄影师标准测试图",
+    "source": "https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/camera.png",
+    "author": "MIT / scikit-image 示例素材",
+    "license": "Public Domain",
+    "type": "image"
+  },
+  {
+    "id": "shapes-low-contrast",
+    "filename": "shapes-low-contrast.png",
+    "name": "低对比度月面（Moon）",
+    "description": "低动态范围灰度月面表面标准图",
+    "source": "https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/moon.png",
+    "author": "scikit-image 示例素材",
+    "license": "Public Domain",
+    "type": "image"
+  },
+  {
+    "id": "feature-texture",
+    "filename": "feature-texture.png",
+    "name": "建筑立面纹理（Chapel）",
+    "description": "历史建筑立面多方向纹理与丰富角点标准图",
+    "source": "https://www.loc.gov/resource/hhh.sc0340.photos/?sp=1",
+    "author": "Thomas T. Waterman / Historic American Buildings Survey",
+    "license": "Public Domain (U.S. Government)",
+    "type": "image"
+  },
+  {
+    "id": "classic-coins",
+    "filename": "classic-coins.png",
+    "name": "经典古币（Coins）",
+    "description": "多目标圆形古币分布经典分割与连通域标准图",
+    "source": "https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/coins.png",
+    "author": "scikit-image 示例素材",
+    "license": "Public Domain",
+    "type": "image"
+  },
+  {
+    "id": "moving-shapes",
+    "filename": "moving-shapes.mp4",
+    "poster": "moving-shapes-poster.png",
+    "name": "实景行人短片",
+    "description": "行人实时走动与正面入画实拍短片（用于暂停选取静态画面）",
+    "source": "https://github.com/intel-iot-devkit/sample-videos/raw/master/face-demographics-walking.mp4",
+    "author": "Intel IoT DevKit",
+    "license": "CC-BY-4.0",
+    "durationSec": 6.0,
+    "type": "video"
+  }
+]
